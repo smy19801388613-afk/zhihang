@@ -92,7 +92,7 @@ function runRevision(body: unknown): number {
 app.post('/api/real-applications/:id/revoke', (req, res) => res.json(realApplications.revoke(req.params.id, runRevision(req.body))));
 app.delete('/api/real-applications/:id', (req, res) => { realApplications.remove(req.params.id, runRevision(req.body)); res.json({ removed: true }); });
 
-app.get('/api/status', (_req, res) => res.json({ application: 'zhihang', installationId, mode: engine.mode, model: engine.model, modelConfigured: engine.mode === 'live', browserAvailable: browserAvailable(), imageInput: supportsImageInput(modelSettings.env()), version: '0.12.1' }));
+app.get('/api/status', (_req, res) => res.json({ application: 'zhihang', installationId, mode: engine.mode, model: engine.model, modelConfigured: engine.mode === 'live', browserAvailable: browserAvailable(), imageInput: supportsImageInput(modelSettings.env()), version: '0.12.2' }));
 app.get('/api/browser-connections', async (_req, res) => {
   const extensionPath = resolve(root, 'extensions', 'zhihang-capture');
   res.json({ connections: browserConnections.list(), extensionPath, ...await extensionPackageInfo(extensionPath) });

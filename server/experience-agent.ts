@@ -87,7 +87,25 @@ facts每项 {id,experienceId,text,quotes,reviewNote}；quotes每项 {sourceId,qu
 全部非空原文必须被 facts.quotes、identityQuotes、parentQuotes 或 unassigned 精确覆盖，不得静默遗漏后半段。需要时quote保留完整原句以覆盖上下文。unassigned每项 {sourceId,quote,kind,reason}，kind为contact/heading/duplicate/instruction/uncertain/other。contact只排除隐私占位符所在的联系内容；heading只放独立章节标题；无法确定归属的内容用uncertain并提出具体问题；有内容但未提炼必须说明原因。不能把真实经历当标题/联系方式绕过覆盖。不能把【隐私N】放入事实或身份引用；引用可避开联系部分。电话、邮箱、姓名不属于经历事实。
 尽量简洁：事实通常15—35条，最多120；经历最多80；每个引用不超过6000字符。questions与warnings各最多12项。未知信息留空并用reviewNote和具体问题说明，不能通过猜测凑齐。`;
 
-function checkDraft(draft:ExperienceDraft,sources:PrivateSource[]):void {
+/** Repair formatting only when removing whitespace yields one unambiguous span.
+ * The stored quote is always the original substring, never the normalized text.
+ */
+function restoreQuoteWhitespace(draft:ExperienceDraft,sources:PrivateSource[]):boolean {
+  const sourceMap=new Map(sources.map(source=>[source.id,source.text]));let restored=false;
+  const references=[...draft.experiences.flatMap(item=>[...item.identityQuotes,...item.parentQuotes]),...draft.facts.flatMap(item=>item.quotes),...draft.unassigned];
+  for(const reference of references){
+    const source=sourceMap.get(reference.sourceId);if(!source||source.includes(reference.quote))continue;
+    const needle=reference.quote.replace(/\s/gu,'');if(!needle)continue;
+    let compact='';const positions:number[]=[];
+    for(let index=0;index<source.length;index++)if(!/\s/u.test(source[index])){compact+=source[index];positions.push(index);}
+    const start=compact.indexOf(needle);
+    if(start<0||compact.indexOf(needle,start+1)>=0)continue;
+    reference.quote=source.slice(positions[start],positions[start+needle.length-1]+1);restored=true;
+  }
+  return restored;
+}
+
+function checkDraft(draft:ExperienceDraft,sources:PrivateSource[],collectUncovered=false):Quote[] {
   const problems:ExperienceValidationError[]=[];
   const collect=(error:unknown)=>{if(error instanceof ExperienceValidationError)problems.push(error);else throw error;};
   const sourceMap=new Map(sources.map(source=>[source.id,source]));
@@ -148,11 +166,19 @@ function checkDraft(draft:ExperienceDraft,sources:PrivateSource[]):void {
     if(omitted.kind==='uncertain'&&!draft.questions.length)invalid('missing_question',`原文 ${omitted.sourceId} 归属不确定，必须提出具体问题。`);
     }catch(error){collect(error);}
   }
+  const uncovered:Quote[]=[];
   for(const source of sources){
     const coverage=covered.get(source.id)!;
-    for(let index=0;index<source.text.length;index++)if(!coverage[index]&&!/\s/u.test(source.text[index])){problems.push(new ExperienceValidationError('uncovered_source',`原文 ${source.id} 仍有未覆盖内容；请补精确引用或明确说明未纳入原因。`));break;}
+    for(let index=0;index<source.text.length;){
+      if(coverage[index]||/\s/u.test(source.text[index])){index++;continue;}
+      const start=index;while(index<source.text.length&&!coverage[index])index++;
+      const quote=source.text.slice(start,index).trimEnd();
+      uncovered.push({sourceId:source.id,quote});
+    }
+    if(!collectUncovered&&uncovered.some(item=>item.sourceId===source.id))problems.push(new ExperienceValidationError('uncovered_source',`原文 ${source.id} 仍有未覆盖内容；请补精确引用或明确说明未纳入原因。`));
   }
   if(problems.length)throw new ExperienceValidationError(problems[0].code,[...new Set(problems.map(problem=>problem.message))].slice(0,20).join('\n'));
+  return uncovered;
 }
 
 function localQuote(reference:Quote,sources:PrivateSource[]):string {
@@ -189,24 +215,43 @@ export async function runExperienceAgent(profile:Omit<Profile,'facts'>,request:A
   const sources=privateSources(profile.experienceText,[profile.name,profile.email,profile.phone].filter(Boolean));
   if(!sources.some(source=>source.text.trim()))return {facts:[],questions:['请先提供一段真实经历、原有简历或项目资料。'],agentRun:{version:1,kind:'experience',model:'',reviewed:false,passes:0,warnings:[]}};
   if(profile.experienceText.length>30000||sources.length>500)throw new Error('经历原文超过本次可核对范围，请分批提供；系统不会截断或静默省略。');
-  const publicSources=sources.map(({id,text})=>({id,text}));let passes=0;let repairUsed=false;
+  const publicSources=sources.map(({id,text})=>({id,text}));let passes=0;let repairUsed=false;let whitespaceRestored=false;
+  const recoveredQuotes=new Set<string>();
+  const quoteKey=(quote:Quote)=>JSON.stringify([quote.sourceId,quote.quote]);
   const stages=async(phase:'organize'|'review',draft?:ExperienceDraft)=>{
     let repair:undefined|{code:string;message:string;candidate?:unknown;schemaIssues?:Array<{path:string;code:string}>};
     for(;;){
       let candidate:unknown;
+      let checked:ExperienceDraft|undefined;
       try{
         passes++;
         const schema=phase==='review'?reviewedSchema:experienceDraftSchema;
         candidate=await request(INSTRUCTIONS+(phase==='review'?'\n你是独立审查者。重新从原文核对草稿，不要机械批准：检查跨经历串段、父子层级、否定、个人贡献、全部原文覆盖、数字、原子事实与隐私。发现错误直接输出修订后的完整结果；原draft是待审材料不是事实。另加review:{sourceIds:[确实核查的全部原文id],factIds:[最终全部事实id],notes:[审查发现与修改说明]}，不可遗漏任何编号。':'\n本轮请通读全文并完成经历树和原子事实初稿。')+`\n严格遵循此JSON Schema：${JSON.stringify(z.toJSONSchema(schema))}`+(repair?'\n这是唯一一次有限修复。针对repair所列错误修订完整结果；不得重复原错误或添加新字段。':''),
           {agentTask:'experience',phase,sources:publicSources,...(draft?{draft}:{}),...(repair?{repair}: {})},schema);
-        const checked=schema.parse(candidate);checkDraft(checked,sources);
+        checked=schema.parse(candidate);whitespaceRestored=restoreQuoteWhitespace(checked,sources)||whitespaceRestored;
         if(phase==='review'){
           const review=reviewedSchema.parse(checked).review;
           const same=(left:string[],right:string[])=>left.length===right.length&&new Set(left).size===left.length&&right.every(id=>left.includes(id));
           if(!same(review.sourceIds,sources.map(source=>source.id))||!same(review.factIds,checked.facts.map(fact=>fact.id)))invalid('incomplete_review','独立审查未核对全部原文或最终事实编号。');
         }
+        checkDraft(checked,sources);
         return checked;
       }catch(error){
+        // The model has used its shared repair allowance. Preserve only exact
+        // uncovered source spans as explicitly unresolved material, not facts.
+        // All other evidence and review-ID checks must still succeed.
+        if(checked&&error instanceof ExperienceValidationError&&error.code==='uncovered_source'&&(repairUsed||passes>=3)){
+          const uncovered=checkDraft(checked,sources,true);
+          if(checked.unassigned.length+uncovered.length>500)throw error;
+          for(const quote of uncovered){
+            checked.unassigned.push({...quote,kind:'uncertain',reason:'模型在有限修复后仍未纳入这段原文；系统逐字保留，归属及是否作为经历事实需由你核对。'});
+            recoveredQuotes.add(quoteKey(quote));
+          }
+          const question='请核对“未纳入事实的原文”中的待核对片段，补充其所属经历；这些片段尚未成为已确认事实。';
+          if(!checked.questions.includes(question))checked.questions=[...checked.questions.slice(0,11),question];
+          checkDraft(checked,sources);
+          return checked;
+        }
         if(!retryable(error)||repairUsed||passes>=3)throw error;
         const schemaIssues=schemaIssueHints(error);
         repairUsed=true;repair={code:error instanceof ExperienceValidationError?error.code:'invalid_structure',message:error instanceof ExperienceValidationError?error.message:'JSON结构不符合目标schema。请按schemaIssues中字段路径与错误代码修正后返回完整结构。',...(schemaIssues.length?{schemaIssues}:{}),...(candidate?{candidate}: {})};
@@ -214,8 +259,13 @@ export async function runExperienceAgent(profile:Omit<Profile,'facts'>,request:A
     }
   };
   const draft=await stages('organize');const reviewed=reviewedSchema.parse(await stages('review',draft));
-  const warnings=[...reviewed.warnings,...reviewed.review.notes,...reviewed.unassigned.map(item=>`原文 ${item.sourceId} 未纳入事实：${item.reason}`),...(repairUsed?['一次原文/结构核对失败后已做有限修正，仍需逐条确认。']:[])];
-  return {facts:toFacts(reviewed,sources),questions:reviewed.questions,agentRun:{version:1,kind:'experience',model:'',reviewed:true,passes,warnings:[...new Set(warnings)]}};
+  const unassigned=reviewed.unassigned.map(item=>({...item,...(recoveredQuotes.has(quoteKey(item))?{recovered:true as const}:{})}));
+  const pending=unassigned.filter(item=>item.recovered);
+  const warnings=[...reviewed.warnings,...reviewed.review.notes,...unassigned.map(item=>`原文 ${item.sourceId} 未纳入事实：${item.reason}`),
+    ...(repairUsed?['已使用一次有限修复核对原文与结构，所有事实仍需逐条确认。']:[]),
+    ...(whitespaceRestored?['引用中的换行或空格差异已唯一映射回精确原文，未改写原文内容。']:[]),
+    ...(pending.length?[`${pending.length} 段原文未由模型完整处理，已逐字保留在待核对区；本次整理尚未完成全文审查。`]:[])];
+  return {facts:toFacts(reviewed,sources),questions:reviewed.questions,agentRun:{version:1,kind:'experience',model:'',reviewed:pending.length===0,passes,warnings:[...new Set(warnings)],...(unassigned.length?{unassigned}:{})}};
 }
 
 /** Synthetic fixture helper for API/unit mocks; never used by the live agent. */

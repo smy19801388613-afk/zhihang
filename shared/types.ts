@@ -5,6 +5,11 @@ import type { ResumeScope } from './resume-scope.ts';
 export interface AgentRun {
   version: 1; kind: 'experience' | 'job_analysis'; model: string;
   reviewed: boolean; passes: number; warnings: string[];
+  unassigned?: Array<{
+    sourceId: string; quote: string;
+    kind: 'contact' | 'heading' | 'duplicate' | 'instruction' | 'uncertain' | 'other';
+    reason: string; recovered?: true;
+  }>;
 }
 export interface Fact {
   id: string;

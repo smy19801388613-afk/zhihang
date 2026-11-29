@@ -163,3 +163,98 @@ test('safe provider schema paths reach the single shared repair without values o
   };
   const result=await runExperienceAgent(input('参与社区接待。'),request);assert.equal(calls,3);assert.equal(result.agentRun.passes,3);assert.equal(result.agentRun.reviewed,true);
 });
+
+test('exhausted coverage repair retains exact unresolved fragments without inventing confirmed facts',async()=>{
+  const original='校园活动：参与资料整理。\n\n课程项目：维护借阅登记。';
+  const quotes=['参与资料整理。','维护借阅登记。'];
+  const mock=requester(data=>{
+    if(data.phase==='review')return reviewer(data,data.draft);
+    const draft=fixture(data);
+    draft.experiences[0].identityQuotes=[{sourceId:data.sources[0].id,quote:quotes[0]}];
+    draft.facts.forEach((fact:any,index:number)=>{fact.text=quotes[index];fact.quotes=[{sourceId:data.sources[index].id,quote:quotes[index]}];});
+    return draft;
+  });
+  const result=await runExperienceAgent(input(original),mock.request);
+  assert.equal(mock.calls.length,3);assert.equal(mock.calls[1].repair?.code,'uncovered_source');
+  assert.equal(mock.calls[2].phase,'review','recovering organize omissions still requires independent review');
+  assert.equal(result.facts.length,2);assert.ok(result.facts.every(fact=>!fact.confirmed));
+  assert.equal(result.agentRun.reviewed,false);
+  assert.deepEqual(result.agentRun.unassigned?.map(item=>[item.quote,item.recovered]),[['校园活动：',true],['课程项目：',true]]);
+  assert.ok(result.agentRun.unassigned!.every(item=>original.includes(item.quote)&&item.kind==='uncertain'));
+  assert.ok(result.questions.some(item=>item.includes('未纳入事实的原文')));
+  assert.ok(result.agentRun.warnings.some(item=>item.includes('尚未完成全文审查')));
+});
+
+test('coverage still missing after independent-review repair is preserved as unresolved original text',async()=>{
+  const original='参与社区接待。\n\n协助学校图书登记，尚未担任负责人。';
+  const mock=requester(data=>{
+    const draft=fixture(data);
+    if(data.phase==='review'){
+      draft.facts=draft.facts.slice(0,1);draft.review.factIds=draft.facts.map((fact:any)=>fact.id);
+    }
+    return draft;
+  });
+  const result=await runExperienceAgent(input(original),mock.request);
+  assert.equal(mock.calls.length,3);assert.equal(result.agentRun.reviewed,false);
+  assert.equal(result.facts.length,1);assert.equal(result.agentRun.unassigned?.[0].quote,'协助学校图书登记，尚未担任负责人。');
+  assert.equal(result.agentRun.unassigned?.[0].recovered,true);
+});
+
+test('independent review may resolve an organize-stage omission using actual evidence',async()=>{
+  const mock=requester(data=>{
+    const draft=fixture(data);if(data.phase==='organize')draft.facts=draft.facts.slice(0,1);return draft;
+  });
+  const result=await runExperienceAgent(input('参与社区接待。\n\n维护借阅登记。'),mock.request);
+  assert.equal(mock.calls.length,3);assert.equal(result.facts.length,2);assert.equal(result.agentRun.reviewed,true);
+  assert.equal(result.agentRun.unassigned,undefined);
+});
+
+test('coverage recovery never hides invalid numeric claims, quotation or incomplete reviewer IDs',async()=>{
+  for(const fault of ['number','quote','review']){
+    const mock=requester(data=>{
+      const draft=fixture(data);draft.facts=draft.facts.slice(0,1);
+      if(fault==='number')draft.facts[0].text+='提升效率30%。';
+      if(fault==='quote')draft.facts[0].quotes[0].quote='领导完整项目并完成上线。';
+      if(data.phase==='review')draft.review.factIds=fault==='review'?[]:draft.facts.map((fact:any)=>fact.id);
+      return draft;
+    });
+    await assert.rejects(runExperienceAgent(input('参与社区接待。\n\n维护借阅登记。'),mock.request),fault==='number'?/数字/:fault==='quote'?/不完全一致/:/未核对全部/);
+    assert.ok(mock.calls.length<=3);
+  }
+});
+
+test('unique PDF whitespace differences map back to exact original quotes with no extra call',async()=>{
+  const original='校园活动\r\n协助  登记报名资料，\n核对名单。';
+  const quote='校园活动协助登记报名资料，核对名单。';
+  const mock=requester(data=>{
+    const draft=fixture(data);draft.experiences[0].identityQuotes[0].quote=quote;
+    draft.facts[0].quotes[0].quote=quote;draft.facts[0].text='协助登记报名资料，核对名单。';return draft;
+  });
+  const result=await runExperienceAgent(input(original),mock.request);
+  assert.equal(mock.calls.length,2);assert.equal(result.agentRun.reviewed,true);
+  assert.equal(result.facts[0].source,original);assert.deepEqual(result.facts[0].sourceQuotes,[original]);
+  assert.ok(result.agentRun.warnings.some(item=>item.includes('换行或空格差异')));
+});
+
+test('whitespace recovery refuses ambiguous spans and changes to punctuation or meaning',async()=>{
+  for(const [original,quote] of [
+    ['参与 资料整理。参与\n资料整理。','参与资料整理。'],
+    ['尚未担任负责人；参与资料整理。','尚未担任负责人，参与资料整理。'],
+    ['尚未担任负责人，参与资料整理。','担任负责人，参与资料整理。提升效率。'],
+  ]){
+    const mock=requester(data=>{const draft=fixture(data);draft.facts[0].quotes[0].quote=quote;return draft;});
+    await assert.rejects(runExperienceAgent(input(original),mock.request),/不完全一致/);assert.equal(mock.calls.length,2);
+  }
+});
+
+test('unresolved contact fragments retain masking and cannot enter the confirmed-fact collection',async()=>{
+  const profile={...input('邮箱 test@example.invalid\n\n参与社区接待。'),email:'test@example.invalid'};
+  const mock=requester(data=>{
+    const draft=fixture(data);draft.unassigned=[];return draft;
+  });
+  const result=await runExperienceAgent(profile,mock.request);
+  assert.equal(mock.calls.length,3);assert.equal(result.agentRun.reviewed,false);
+  assert.equal(result.facts.length,1);assert.doesNotMatch(JSON.stringify(result),/test@example/);
+  assert.match(result.agentRun.unassigned![0].quote,/【隐私\d+】/);
+  assert.equal(result.facts[0].confirmed,false);
+});

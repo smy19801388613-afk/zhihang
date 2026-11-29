@@ -27,6 +27,17 @@ test('portable extension ZIP has only release files, an unchanged manifest, and 
   assert.equal(zip.file('zhihang-capture/adapters/58.js'), null);
   assert.match(packaged.filename, /^zhihang-capture-v\d+(?:\.\d+)+\.zip$/u);
   assert.equal(await zip.file('zhihang-capture/manifest.json')!.async('string'), await readFile(resolve(release, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await zip.file('zhihang-capture/manifest.json')!.async('string'));
+  // Resolve what Chromium actually requests, independently of the release file list.
+  for (const icons of [manifest.icons, manifest.action.default_icon]) {
+    for (const size of [16, 32, 48, 128]) {
+      const entry = zip.file(`zhihang-capture/${icons[size]}`);
+      assert.ok(entry, `Missing Chromium icon at ${size}px`);
+      const png = await entry.async('nodebuffer');
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(png.readUInt32BE(16), size); assert.equal(png.readUInt32BE(20), size);
+    }
+  }
   const metadata = await extensionPackageInfo(dir);
   assert.equal(metadata.extensionVersion, packaged.version);
   assert.equal(metadata.extensionDownloadUrl, '/api/browser-extension/download');

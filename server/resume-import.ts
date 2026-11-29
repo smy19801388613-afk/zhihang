@@ -224,14 +224,17 @@ function experienceBody(source: string, fields: Partial<Omit<Profile, 'facts'>>)
   let inBody = false;
   let removed = false;
   let hasBodyHeading = false;
+  const sectionBreak = () => {
+    if (retained.length && retained.at(-1) !== '') retained.push('');
+  };
   for (const raw of source.split('\n')) {
     const line = raw.trim();
-    if (!line) { if (retained.length && retained.at(-1) !== '') retained.push(''); continue; }
-    if (BODY_HEADING.test(line)) { inBody = true; hasBodyHeading = true; removed = true; continue; }
+    if (!line) { sectionBreak(); continue; }
+    if (BODY_HEADING.test(line)) { sectionBreak(); inBody = true; hasBodyHeading = true; removed = true; continue; }
     const inline = line.match(BODY_INLINE_HEADING);
-    if (inline) { inBody = true; hasBodyHeading = true; removed = true; retained.push(inline[1]); continue; }
+    if (inline) { sectionBreak(); inBody = true; hasBodyHeading = true; removed = true; retained.push(inline[1]); continue; }
     if (!inBody && RESUME_TITLE.test(line) && !PROSE_ACTION.test(line)) { removed = true; continue; }
-    if (METADATA_HEADING.test(line)) { inBody = false; removed = true; continue; }
+    if (METADATA_HEADING.test(line)) { sectionBreak(); inBody = false; removed = true; continue; }
     const segments = line.split(/\s*[|｜;；]\s*/);
     const kept = segments.filter(segment => !isMetadataSegment(segment, fields, inBody));
     if (kept.length !== segments.length) removed = true;

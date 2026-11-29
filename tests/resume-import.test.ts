@@ -184,6 +184,12 @@ test('mixed header and content rows retain the actual experience', () => {
   assert.equal(result.fields.experienceText, '负责合同审核与法规检索。\n未分类内容：协助整理案件资料。');
 });
 
+test('PDF section headings keep internship, project and campus evidence in separate paragraphs', () => {
+  const raw = '实习经历\n甲公司 · 项目助理\n整理咨询数据。\n项目经历：独立设计工具。\n校园经历\n编辑就业推送。';
+  assert.equal(inferProfileFromText(raw).fields.experienceText,
+    '甲公司 · 项目助理\n整理咨询数据。\n\n独立设计工具。\n\n编辑就业推送。');
+});
+
 test('metadata-only and unstructured documents preserve original text with an explicit review warning', () => {
   const metadata = '姓名：李明\n学校：中国政法大学\n学历：本科\n专业：法学\n邮箱：li@example.com';
   const result = inferProfileFromText(metadata);

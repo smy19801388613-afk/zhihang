@@ -27,13 +27,14 @@ assert.equal(prefixes.length, 1, 'One self-contained release root is required');
 const prefix = prefixes[0];
 assert.match(prefix, /^zhihang-[\d.]+-windows-x64$/u);
 const allowedDirectories = new Set(['server', 'shared', 'dist', 'scripts', 'extensions', 'runtime', 'node_modules']);
-const allowedRootFiles = new Set(['package.json', 'package-lock.json', 'THIRD_PARTY_NOTICES.txt', '启动职航.cmd', '停止职航.cmd', '使用说明.txt', 'RELEASE.json']);
+const allowedRootFiles = new Set(['package.json', 'package-lock.json', 'THIRD_PARTY_NOTICES.txt', '职航.exe', '启动职航.cmd', '停止职航.cmd', '使用说明.txt', 'RELEASE.json']);
+const allowedBrandFiles = new Set(['assets/branding/zhihang.ico', 'assets/branding/zhihang.svg', 'assets/branding/zhihang-256.png']);
 for (const entry of entries) {
   const original = entry.unsafeOriginalName || entry.name;
   assert.ok(original === entry.name && !original.includes('\\') && !original.split('/').includes('..'), 'ZIP traversal rejected');
   const name = entry.name.slice(prefix.length + 1);
   const top = name.split('/')[0];
-  assert.ok(allowedDirectories.has(top) || allowedRootFiles.has(name) || /^zhihang-capture-v[\d.]+\.zip$/u.test(name), `Unexpected release entry: ${name}`);
+  assert.ok(allowedDirectories.has(top) || allowedRootFiles.has(name) || allowedBrandFiles.has(name) || /^zhihang-capture-v[\d.]+\.zip$/u.test(name), `Unexpected release entry: ${name}`);
   assert.ok(!/^(?:data|models|cookies|test-results|\.git|\.codex|\.venv-jobspy)(?:\/|$)|^\.env(?:$|\.)/u.test(name), 'User/runtime data must not enter the archive');
   assert.ok(!(typeof entry.unixPermissions === 'number' && (entry.unixPermissions & 0xf000) === 0xa000), 'ZIP symlinks rejected');
 }
@@ -103,7 +104,7 @@ async function stopDirect() {
 }
 async function stopLauncher() {
   if (!launcherStarted) return;
-  const stopped = await command(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(copy, 'scripts/stop.ps1')], copy);
+  const stopped = await command(join(copy, '职航.exe'), ['--stop', '--no-open-browser'], copy);
   assert.equal(stopped.code, 0, 'Only the test copy must be stopped'); launcherStarted = false;
   for (let count = 0; count < 30; count++) { try { await fetch(base + '/api/status', { signal: AbortSignal.timeout(300) }); } catch { return; } await sleep(100); }
   throw new Error('Test copy did not stop');
@@ -159,18 +160,29 @@ try {
   await writeFile(join(copy, '.env'), `PORT=${port}\nJOB_DISCOVERY_ENABLED=false\nJOBSPY_ENABLED=false\n`);
   const noNode = await command(powershell, ['-NoProfile', '-NonInteractive', '-Command', "if ((Get-Command node.exe -ErrorAction SilentlyContinue) -or (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { exit 9 }; exit 0"], copy);
   assert.equal(noNode.code, 0, 'The launcher test PATH must contain neither Node nor npm');
-  const launched = await command(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(copy, 'scripts/start.ps1'), '-NoOpenBrowser'], copy);
+  const launcher = join(copy, '职航.exe');
+  await access(launcher);
+  const icon = await readFile(join(copy, 'assets/branding/zhihang.ico'));
+  assert.equal(icon.readUInt16LE(0), 0); assert.equal(icon.readUInt16LE(2), 1);
+  assert.ok(icon.readUInt16LE(4) >= 7, 'Windows icon must include multiple sizes');
+  const iconResource = await command(powershell, ['-NoProfile', '-NonInteractive', '-Command', 'Add-Type -AssemblyName System.Drawing; $taskIcon=[Drawing.Icon]::ExtractAssociatedIcon((Join-Path (Get-Location) "职航.exe")); if (!$taskIcon) { exit 8 }; $taskIcon.Dispose()'], copy);
+  assert.equal(iconResource.code, 0, 'Windows launcher icon can be extracted');
+  const invalidArgs = await command(launcher, ['--unknown-option'], copy);
+  assert.equal(invalidArgs.code, 2, 'Launcher rejects unknown arguments without starting a service');
+  const launched = await command(launcher, ['--no-open-browser'], copy);
   await writeFile(join(reportDir, 'launcher.log'), launched.stdout + '\n' + launched.stderr);
   // A pid file is created only by this freshly extracted test copy, never production.
   launcherStarted = true;
-  assert.equal(launched.code, 0, 'PowerShell portable launch failed; inspect local test logs');
+  assert.equal(launched.code, 0, 'Branded EXE launch failed; inspect local test logs');
   assert.equal((await ready()).installationId, expectedInstallationId);
   assert.equal(JSON.stringify(await json('/api/state')), persisted);
-  checks.push('PowerShell -NoProfile -NoOpenBrowser starts the copy without Node/npm in PATH');
+  const relaunched = await command(launcher, ['--no-open-browser'], copy);
+  assert.equal(relaunched.code, 0, 'Repeated launch reuses this copy');
+  checks.push('Branded EXE and multi-size icon verified; no-browser EXE starts and reuses the copy without Node/npm in PATH');
 
   await extract(otherCopy);
   await writeFile(join(otherCopy, '.env'), `PORT=${port}\nJOB_DISCOVERY_ENABLED=false\nJOBSPY_ENABLED=false\n`);
-  const conflict = await command(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(otherCopy, 'scripts/start.ps1'), '-NoOpenBrowser'], otherCopy);
+  const conflict = await command(join(otherCopy, '职航.exe'), ['--no-open-browser'], otherCopy);
   assert.notEqual(conflict.code, 0, 'A second copy must reject the occupied port');
   assert.match(conflict.stderr + conflict.stdout, /another installation|occupied|端口|其他副本/iu);
   assert.equal((await json('/api/status')).installationId, expectedInstallationId);

@@ -25,6 +25,7 @@ import ClearInputControl, { ClearDraftControl } from './ClearInputControl';
 import InlineRemovalConfirm from './InlineRemovalConfirm';
 import CurrentJobRemoval from './CurrentJobRemoval';
 import { AgentReviewStatus, FactContext, FactReviewNote, FactSources } from './FactEvidence';
+import { experienceFailureMessage } from './experience-feedback';
 import { sourceName } from '../shared/job-source';
 import { selectWorkspaceResume } from '../shared/resume-selection';
 import type { ModelSettingsPublic } from '../shared/model-config';
@@ -164,6 +165,7 @@ export default function App() {
       const previousState = stateRef.current;
       const next = result as WorkspaceState;
       if (action.type === 'prepare_applications') message = `本次新增 ${next.applications.filter(application => !previousState.applications.some(existing => existing.id === application.id)).length} 条模拟申请；已有的目标不会重复创建。请逐项核对。`;
+      if (['extract_profile', 'accept_resume_import', 'apply_fact_split'].includes(action.type) && next.factOrganization?.reviewed === false) message = '经历已保存为待核对结果。请查看下方核对说明与原文，确认属实后再继续。';
       setState(next); stateRef.current = next;
       if (action.type === 'load_example' || action.type === 'extract_profile' || action.type === 'accept_resume_import' || action.type === 'apply_fact_split') { setProfile(getDraft(next.profile)); setFactEdits({}); }
       if (action.type === 'clear_job') { setJob(next.job); setResumeId(''); setAnswer(''); }
@@ -196,7 +198,7 @@ export default function App() {
         }
       } else if (message) setNotice(message);
       return next;
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '操作未完成，请稍后再试。'); return null; }
+    } catch (reason) { setError(experienceFailureMessage(reason instanceof Error ? reason.message : '操作未完成，请稍后再试。', action.type)); return null; }
     finally { busyRef.current = false; setBusy(''); }
   }
 
@@ -209,11 +211,11 @@ export default function App() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '简历未能解析，请检查文件内容后重试。');
       setState(result); setNotice('简历已解析。请核对自动填入的资料，再确认导入。');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '上传失败，请重试。'); }
+    } catch (reason) { setError(experienceFailureMessage(reason instanceof Error ? reason.message : '上传失败，请重试。', 'resume_import')); }
     finally { busyRef.current = false; setBusy(''); }
   }
 
-  if (!state) return <div className="loading-screen"><div className="brand-mark"><Leaf size={26} /></div><h1>职航</h1><p>把下一步走清楚</p>{error ? <><div className="alert error">{error}</div><Button onClick={() => void bootstrap()}><RefreshCw size={16} />重新连接</Button></> : <LoaderCircle size={24} className="spin" />}</div>;
+  if (!state) return <div className="loading-screen"><div className="brand-mark"><img src="/branding/zhihang.svg" alt="" /></div><h1>职航</h1><p>把下一步走清楚</p>{error ? <><div className="alert error">{error}</div><Button onClick={() => void bootstrap()}><RefreshCw size={16} />重新连接</Button></> : <LoaderCircle size={24} className="spin" />}</div>;
 
   const confirmed = state.profile.facts.filter(fact => fact.confirmed).length;
   const selectedResume = selectWorkspaceResume(state, resumeId);
@@ -248,7 +250,7 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="#" onClick={event => { event.preventDefault(); navigate('profile'); }}><span className="brand-mark"><Leaf size={24} /></span><span><strong>职航<span className="brand-dot">.</span></strong><small>把下一步走清楚</small></span></a>
+      <a className="brand" href="#" onClick={event => { event.preventDefault(); navigate('profile'); }}><span className="brand-mark"><img src="/branding/zhihang.svg" alt="" /></span><span><strong>职航<span className="brand-dot">.</span></strong><small>把下一步走清楚</small></span></a>
       <div className="sidebar-label">你的求职工作台</div>
       <nav className="main-nav" aria-label="工作台导航">{tabs.map((item, index) => <button className={`nav-item ${tab === item.id ? 'active' : ''}`} key={item.id} onClick={() => navigate(item.id)} aria-current={tab === item.id ? 'page' : undefined}><item.icon size={19} strokeWidth={1.7} /><span><strong>{item.label}</strong></span>{completed[index] ? <CircleCheck className="nav-complete" size={15} /> : <span className="nav-number">0{index + 1}</span>}</button>)}</nav>
       <div className="model-settings-nav"><button className={`nav-item ${tab === 'browser' ? 'active' : ''}`} onClick={() => navigate('browser')} aria-current={tab === 'browser' ? 'page' : undefined}><Puzzle size={19} strokeWidth={1.7} /><span><strong>浏览器扩展</strong><small>连接浏览器 · 查看导入岗位</small></span></button><button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')} aria-current={tab === 'settings' ? 'page' : undefined}><Settings2 size={19} strokeWidth={1.7} /><span><strong>模型设置</strong><small>{status?.mode === 'live' ? '已连接真实模型' : '接入你的模型 API'}</small></span>{status?.mode === 'live' && <CircleCheck className="nav-complete" size={15} />}</button></div>

@@ -48,6 +48,19 @@ for (const directory of ['server', 'shared', 'dist']) {
 }
 for (const name of ['package.json', 'package-lock.json', 'THIRD_PARTY_NOTICES.txt', '启动职航.cmd', '停止职航.cmd']) await copy(join(root, name), name);
 for (const name of ['start.ps1', 'stop.ps1', 'jobspy-bridge.py', 'setup-jobspy.ps1', 'requirements-jobspy.txt']) await copy(join(root, 'scripts', name), `scripts/${name}`);
+// Compile the small branded Windows launcher from source for every release.
+const launcherOutput = join(stageParent, 'launcher-build');
+const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+await new Promise<void>((done, reject) => {
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'packaging/windows-launcher/build-launcher.ps1'), '-OutputDirectory', launcherOutput], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let diagnostic = '';
+  child.stdout.on('data', chunk => { diagnostic = (diagnostic + String(chunk)).slice(-1000); });
+  child.stderr.on('data', chunk => { diagnostic = (diagnostic + String(chunk)).slice(-1000); });
+  child.once('error', reject);
+  child.once('exit', code => code === 0 ? done() : reject(new Error(`Windows launcher compilation failed (${code}). ${diagnostic}`)));
+});
+await copy(join(launcherOutput, '职航.exe'), '职航.exe');
+for (const name of ['zhihang.ico', 'zhihang.svg', 'zhihang-256.png']) await copy(join(root, 'assets/branding', name), `assets/branding/${name}`);
 for (const name of EXTENSION_PACKAGE_FILES) await copy(join(root, 'extensions', 'zhihang-capture', name), `extensions/zhihang-capture/${name}`);
 const extension = await buildExtensionPackage(join(stage, 'extensions', 'zhihang-capture'));
 await writeFile(join(stage, extension.filename), extension.buffer);
@@ -100,11 +113,11 @@ await new Promise<void>((done, reject) => {
 const guide = `职航 ${manifest.version} · Windows x64 本地版
 
 1. 将整个 ZIP 解压到你自己电脑的可写文件夹，不要直接在压缩包里运行。
-2. 双击“启动职航.cmd”。已包含 Node.js 和运行依赖，无需安装 Node.js、npm 或编程工具。
+2. 双击带有职航图标的“职航.exe”。已包含 Node.js 和运行依赖，无需安装 Node.js、npm 或编程工具；“启动职航.cmd”仍可用于兼容与排错。
 3. 浏览器会打开 http://127.0.0.1:4317。第一次是空白档案与规则演示模式；在“模型设置”填写你自己的 API Key 后启用真实模型。
 4. 在“浏览器扩展”下载扩展 ZIP，解压后在 Chrome / Edge 扩展管理页启用开发者模式，加载包含 manifest.json 的文件夹。也可直接选择本包 extensions/zhihang-capture 文件夹。
 5. 在职航生成一次性配对码，填入扩展完成配对。使用你自己日常浏览器的招聘账号；密码、Cookie 不需要提供给职航。
-6. 双击“停止职航.cmd”关闭这一份后台服务。个人资料保存在这一份文件夹的 data 中，关闭网页不会自动停止后台。
+6. 双击“停止职航.cmd”（或安装器创建的“停止职航”快捷方式）关闭这一份后台服务。个人资料保存在这一份文件夹的 data 中，关闭网页不会自动停止后台。
 
 整理已有内容：在“投递记录”中可删除单条模拟记录；在“岗位简历”中可移除当前岗位或删除选中的简历版本。
 移除当前岗位仍保留来源清单和历史简历；简历存在关联模拟记录时，先删除对应记录。页面会说明范围，确认后才执行。

@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>岗位导入 · 职航</title><link rel="stylesheet" href="preview.css"></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>岗位导入 · 职航</title><link rel="icon" type="image/png" href="icons/32.png"><link rel="stylesheet" href="preview.css"></head>
 <body><main>
-  <header><div><span class="eyebrow">职航 · 浏览器扩展 <span id="extension-version"></span></span><h1>把看中的岗位，带回职航。</h1><p>核对资料后导入，继续滑卡、分析匹配与准备简历。</p></div><a class="secondary" href="http://127.0.0.1:4317" target="_blank" rel="noreferrer">打开职航 ↗</a></header>
+  <header><div><span class="eyebrow"><img class="brand-icon" src="icons/48.png" alt="">职航 · 浏览器扩展 <span id="extension-version"></span></span><h1>把看中的岗位，带回职航。</h1><p>核对资料后导入，继续滑卡、分析匹配与准备简历。</p></div><a class="secondary" href="http://127.0.0.1:4317" target="_blank" rel="noreferrer">打开职航 ↗</a></header>
   <section class="connection"><div><h2>本机连接</h2><p id="connection-state" role="status">正在检查连接…</p></div><form id="pair-form"><label>一次性配对码<input id="pair-code" autocomplete="off" maxlength="32" placeholder="在职航的扩展连接中生成" required></label><button>配对</button></form><button id="disconnect" class="secondary" hidden>断开连接</button></section>
   <section class="notice"><strong>仅在你点击扩展时读取岗位区域</strong><p>岗位采集目前适配 BOSS直聘，真实页面验收状态见项目说明。登录、验证码和访问限制请在原站自行处理。列表摘要会标记为“详情待补充”；不会自动翻页、联系招聘者或投递。字节校园网申在独立授权页处理。</p></section>
   <div id="message" role="status" aria-live="polite"></div>

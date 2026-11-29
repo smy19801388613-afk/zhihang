@@ -232,6 +232,9 @@ details.fact-source>p { margin-top: 8px; display: block; color: #71717a; }
 .agent-review-status summary { color: #71717a; cursor: pointer; }
 .agent-review-status p { margin-top: 9px; }
 .agent-review-status ul { padding-left: 18px; margin: 8px 0 0; }
+.experience-unassigned article { margin-top: 12px; padding: 12px 14px; border: 1px solid #eee6ce; border-radius: 8px; background: #fffdf7; }
+.experience-unassigned article>strong { color: #8a661f; font-size: 13px; }
+.experience-unassigned blockquote { margin: 9px 0 0; padding-left: 12px; border-left: 2px solid #d9d4c5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .match-overview>h3, .match-advice-heading h3, .match-evidence-heading h3 { font-size: 17px; font-weight: 600; color: #27272a; line-height: 1.6; }
 .match-overview .analysis-summary { border: 0; padding: 0; margin: 10px 0 0; font-size: 15px; line-height: 1.9; overflow-wrap: anywhere; }
 .match-core-tasks { list-style: none; padding: 0; margin: 18px 0 24px; }

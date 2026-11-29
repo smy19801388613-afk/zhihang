@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>职航</title>
+  <defs>
+    <linearGradient id="tile" x1="24" y1="8" x2="230" y2="252" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#887CFF"/>
+      <stop offset="0.5" stop-color="#7163F3"/>
+      <stop offset="1" stop-color="#594BCC"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#tile)"/>
+  <path d="M76 181L99 91L184 70L139 153L76 181Z" fill="white" fill-opacity=".08" stroke="white" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
