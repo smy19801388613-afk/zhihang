@@ -16,8 +16,8 @@ if (!process.argv.includes('--run')) { console.log('Synthetic paid live check: u
 const root=process.cwd();
 const env=new SettingsManager(resolve(root,'data'),{}).env();
 assert.ok(env.MODEL_API_KEY,'请先在本机设置启用模型。');
-const fixtures=JSON.parse(readFileSync(resolve(root,'../benchmarks/fixtures/jobs.json'),'utf8'));
-const profile=JSON.parse(readFileSync(resolve(root,'../benchmarks/results/zhihang-model.json'),'utf8')).profile as Profile;
+const fixtures=JSON.parse(readFileSync(new URL('../tests/fixtures/four-steps.json', import.meta.url),'utf8'));
+const profile=fixtures.profile as Profile;
 const directory=resolve(root,'test-results/four-steps');mkdirSync(directory,{recursive:true});
 const output:{version:string;model?:string;syntheticOnly:boolean;cases:any[];calls:any[];edit?:unknown;research?:unknown;finishedAt?:string}={version:'0.5.0',model:env.MODEL_NAME,syntheticOnly:true,cases:[],calls:[]};
 const save=()=>writeFileSync(resolve(directory,'live-model.json'),JSON.stringify(output,null,2));

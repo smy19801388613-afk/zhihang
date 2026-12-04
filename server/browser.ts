@@ -193,7 +193,7 @@ async function takeEvidence(page: Page, evidenceDir: string, id: string): Promis
   await mkdir(evidenceDir, { recursive: true });
   const evidence = path.resolve(evidenceDir, `${id}.png`);
   await page.screenshot({ path: evidence, fullPage: true, animations: 'disabled' });
-  return evidence;
+  return path.basename(evidence);
 }
 
 async function expireSessions(): Promise<void> {

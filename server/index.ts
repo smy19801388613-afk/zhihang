@@ -16,7 +16,7 @@ import { createJobDiscoverer } from './job-discovery.ts';
 import { createCompanyResearcher } from './company-research.ts';
 import { actionSchema, sandboxSubmitSchema } from './validation.ts';
 import { browserAvailable, fillSandbox, submitSandbox, renderResumePdf, prepareResume, closeBrowser, removeApplicationSession, removeResumeCache } from './browser.ts';
-import { removeApplicationFiles } from './application-files.ts';
+import { applicationFile, removeApplicationFiles } from './application-files.ts';
 import { sandboxPage } from './sandbox.ts';
 import { BrowserConnections } from './browser-connections.ts';
 import { extensionCaptureRouter } from './browser-capture-api.ts';
@@ -185,8 +185,9 @@ app.get('/api/resumes/:id/pdf', async (req, res) => {
 app.get('/api/applications/:id/evidence', (req, res) => {
   const application = store.read().applications.find(a => a.id === req.params.id);
   if (!application?.evidence) throw new WorkflowError('还没有操作截图。', 404);
-  const target = resolve(application.evidence);
-  if (dirname(target) !== evidenceDir || !existsSync(target)) throw new WorkflowError('未找到该操作截图。', 404);
+  // Older workspaces stored an absolute path that can refer to a previous installation.
+  const target = applicationFile(dataDir, application.id, 'evidence');
+  if (!target) throw new WorkflowError('未找到该操作截图。', 404);
   res.type('png').sendFile(target);
 });
 app.get('/sandbox', (_req, res) => res.type('html').send(sandboxPage()));

@@ -281,9 +281,14 @@ PORT=4317
 
 ## 数据与验证
 
-本地数据位于 `data/`：SQLite 数据库、模型配置 `model-settings.json`、模拟附件与操作截图。这些文件可能含个人资料，已从 Git 忽略。模型配置 `.env` 同样忽略。
+本地数据位于 `data/`，包括 SQLite 数据库、模型配置 `model-settings.json`、模拟附件与操作截图。这些文件可能含个人资料，已从 Git 忽略。模型配置 `.env` 同样忽略。
+
+在同一台电脑上移动源码目录时，先停止职航，再连同 `data/` 一起移动并重新启动。若浏览器直接加载了源码里的扩展，请从新位置加载 `extensions/zhihang-capture` 并按提示配对。
+
+首次运行自动化测试前，请安装 Playwright 使用的 Chromium。
 
 ```powershell
+npx.cmd playwright install chromium
 npm.cmd test
 npm.cmd run build
 npm.cmd run test:e2e
@@ -302,6 +307,4 @@ npm.cmd run test:four-steps
 1. 已完成 DeepSeek 官方服务实连；继续扩大真实输出的样例评测，观察耗时、用量与内容准确性。
 2. 团队审核简历导入、职业探索与简历表达；扩大公司来源与招聘信息核验。
 3. 引入允许接入的真实网申渠道，逐站验证边界和维护成本。
-4. 公网版本增加账号与数据隔离，准备设计文档和比赛视频。
-
-这是可审核的第一版，不代表比赛材料、真实渠道适配或生产部署已经完成。
+4. 为公网部署增加账号管理与用户数据隔离。

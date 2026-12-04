@@ -42,7 +42,7 @@ test('portable extension ZIP has only release files, an unchanged manifest, and 
   assert.equal(metadata.extensionVersion, packaged.version);
   assert.equal(metadata.extensionDownloadUrl, '/api/browser-extension/download');
   assert.equal(metadata.serviceUrl, 'http://127.0.0.1:4317');
-  for (const file of Object.values(zip.files)) assert.doesNotMatch(await file.async('string'), /PRIVATE_EXTENSION_SECRET|C:\\Users\\|C:\/Users\/|Desktop\\比赛/u);
+  for (const file of Object.values(zip.files)) assert.doesNotMatch(await file.async('string'), /PRIVATE_EXTENSION_SECRET|[A-Z]:[\\/]Users[\\/]|Desktop[\\/]/iu);
   const readme = await zip.file('zhihang-capture/README.md')!.async('string');
   assert.match(readme, /下载扩展 ZIP/u); assert.match(readme, /自己电脑/u);
 });

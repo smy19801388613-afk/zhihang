@@ -73,7 +73,7 @@ try {
   await clickAction('确认导入并梳理经历', 'accept_resume_import');
   for (const _fact of state.profile.facts) await clickAction('确认属实', 'update_fact');
   await page.getByRole('button', { name: /方向与公司/ }).first().click();
-  await page.getByLabel('方向探索消息').fill('我学法学，不想只考虑律师。我喜欢研究和写作，愿意了解互联网和出海制造业，更看重成长。');
+  await page.getByLabel('方向探索消息', { exact: true }).fill('我学法学，不想只考虑律师。我喜欢研究和写作，愿意了解互联网和出海制造业，更看重成长。');
   await clickAction('发送想法', 'career_chat');
   assert.ok(state.exploration?.directions.some(d => /互联网/.test(d.industry) && /合规/.test(d.role)));
   assert.ok(state.exploration?.directions.some(d => /制造/.test(d.industry) && /合规/.test(d.role)));
@@ -99,7 +99,7 @@ try {
   await clickAction('生成岗位简历', 'generate_resume');
   const initialResume = structuredClone(state.resumes.at(-1)!);
   assert.equal(initialResume.job.sourceKind, 'user_jd');
-  await page.getByLabel('简历修改要求').fill('把配色改成海军蓝，再帮我精简简历内容');
+  await page.getByLabel('简历修改要求', { exact: true }).fill('把配色改成海军蓝，再帮我精简简历内容');
   await clickAction('发送修改要求', 'chat_resume_edit');
   assert.equal(state.resumes.at(-1)!.document!.accent, 'navy');
   assert.equal(state.resumes.at(-1)!.approved, false);
@@ -124,6 +124,7 @@ try {
   const application = state.applications[0];
   await clickAction('自动填写测试表单', 'fill_application');
   assert.equal(state.applications[0].status, 'filled', state.applications[0].error);
+  assert.equal(state.applications[0].evidence, `${application.id}.png`, 'Screenshots must survive moving the workspace');
   assert.equal((await fetch(`${base}/api/applications/${application.id}/evidence`)).status, 200);
   await page.getByRole('button', { name: '核对并模拟提交', exact: true }).click();
   const dialog = page.getByRole('dialog');
