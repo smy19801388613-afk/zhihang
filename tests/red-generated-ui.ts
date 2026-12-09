@@ -57,7 +57,7 @@ try{
   assert.deepEqual(requests[0],{url,resumeId:id,confirmed:true});
   run=old;
   await page.reload();
-  await panel.getByText(/本地上传的 PDF/).waitFor();
+  await panel.getByText(`本地选择的 PDF · ${old.fileName}`, {exact:true}).waitFor();
   await panel.getByRole('button',{name:'改用 V7 并投递此岗位'}).click();
   await panel.getByText(/职航生成 · V7/).waitFor();
   assert.deepEqual(requests[1],{url,resumeId:id,replacePausedId:old.id,expectedTitle:old.expectedTitle,confirmed:true});
