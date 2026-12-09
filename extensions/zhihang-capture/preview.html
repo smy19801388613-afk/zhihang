@@ -3,7 +3,7 @@
 <body><main>
   <header><div><span class="eyebrow"><img class="brand-icon" src="icons/48.png" alt="">职航 · 浏览器扩展 <span id="extension-version"></span></span><h1>把看中的岗位，带回职航。</h1><p>核对资料后导入，继续滑卡、分析匹配与准备简历。</p></div><a class="secondary" href="http://127.0.0.1:4317" target="_blank" rel="noreferrer">打开职航 ↗</a></header>
   <section class="connection"><div><h2>本机连接</h2><p id="connection-state" role="status">正在检查连接…</p></div><form id="pair-form"><label>一次性配对码<input id="pair-code" autocomplete="off" maxlength="32" placeholder="在职航的扩展连接中生成" required></label><button>配对</button></form><button id="disconnect" class="secondary" hidden>断开连接</button></section>
-  <section class="notice"><strong>仅在你点击扩展时读取岗位区域</strong><p>岗位采集目前适配 BOSS直聘，真实页面验收状态见项目说明。登录、验证码和访问限制请在原站自行处理。列表摘要会标记为“详情待补充”；不会自动翻页、联系招聘者或投递。字节校园网申在独立授权页处理。</p></section>
+  <section class="notice"><strong>仅在你点击扩展时读取岗位区域</strong><p>岗位采集适配 BOSS直聘及小红书校园招聘官网岗位详情页，真实页面验收状态见项目说明。登录、验证码和访问限制请在原站自行处理。列表摘要会标记为“详情待补充”；不会自动翻页、联系招聘者或投递。字节校园网申在独立授权页处理。</p></section>
   <div id="message" role="status" aria-live="polite"></div>
   <section id="capture-info"></section>
   <section id="capture-diagnostics" class="capture-diagnostics" hidden><button id="copy-diagnostics" class="secondary">复制采集诊断</button><p class="help">仅复制扩展版本、公司识别及左右分栏的结构计数，不包含岗位正文、页面链接或账号信息；不会自动发送。</p><p id="diagnostic-status" class="help" role="status"></p><label id="diagnostic-fallback" hidden>请手动复制下方诊断<textarea id="diagnostic-text" readonly spellcheck="false"></textarea></label></section>

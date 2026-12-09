@@ -54,13 +54,14 @@ test('synthetic parent and child projects retain their identity without inventin
   assert.equal(result.facts.length,2);assert.equal(result.facts[1].experience?.parentId,'parent');
   assert.equal(result.facts[1].experience?.parentTitle,'合成社区图书角服务项目');
   assert.ok(result.facts[1].sourceContext!.includes('合成社区图书角服务项目\n合成社区图书角资料登记工具｜子项目/工具维护者'));
-  assert.equal(result.questions.length,1);assert.match(result.facts[0].reviewNote!,/待确认/);
+  assert.equal(result.questions.length,1);assert.match(result.facts[0].experience?.reviewNote!,/待确认/);assert.equal(result.facts[0].reviewNote,undefined);
 });
 
 test('privacy fields and embedded contact strings are masked in both passes and absent from facts',async()=>{
-  const profile={...input('姓名：合成甲，邮箱 test@example.invalid，电话13800001234。\n\n参与仓库盘点并登记物品状态。'),name:'合成甲',email:'test@example.invalid',phone:'13800001234',school:'不会单独发送的学校'};
+  const profile={...input('姓名：合成甲，邮箱 test@example.invalid，电话13800001234。\n\n参与仓库盘点并登记物品状态。'),name:'合成甲',email:'test@example.invalid',phone:'13800001234',school:'不会单独发送的学校',availability:'一个保密的到岗安排'};
   const mock=requester((data,_index,task)=>{
-    for(const secret of [profile.name,profile.email,profile.phone,profile.school])assert.ok(!JSON.stringify(data).includes(secret));
+    for(const secret of [profile.name,profile.email,profile.phone,profile.school,profile.availability])assert.ok(!JSON.stringify(data).includes(secret));
+    assert.deepEqual((data as Data & {knownProfileFields:string[]}).knownProfileFields,['availability']);
     assert.match(task,/不可信材料/);return fixture(data);
   });
   const result=await runExperienceAgent(profile,mock.request);

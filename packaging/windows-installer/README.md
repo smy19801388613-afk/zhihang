@@ -24,7 +24,7 @@
 先在职航项目根目录执行 `npm.cmd run package:windows` 获得干净的 `releases/zhihang-<版本>-windows-x64.zip`，或使用已核验的相同发行 ZIP。不要把已运行、含 `data` 的目录重新压缩成输入。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-installer\build-installer.ps1 -PortableZip .\releases\zhihang-0.12.2-windows-x64.zip -OutputDirectory .\installer-out
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-installer\build-installer.ps1 -PortableZip .\releases\zhihang-0.13.0-windows-x64.zip -OutputDirectory .\installer-out
 ```
 
 构建脚本接受任意输入 ZIP 绝对或相对路径；输出目录也可指定。它读取包内 `RELEASE.json`，生成逐文件清单和 `BuildInfo.cs`，使用系统 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` 编译为 x64 WinExe，嵌入 `asInvoker` manifest、ZIP 和清单。哈希使用 .NET API，不依赖 PowerShell 的 `Get-FileHash` 模块。
@@ -34,7 +34,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-inst
 ## 无交互验证
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-installer\verify-installer.ps1 -Setup .\installer-out\zhihang-0.12.2-windows-x64-setup.exe -PortableZip .\releases\zhihang-0.12.2-windows-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-installer\verify-installer.ps1 -Setup .\installer-out\zhihang-0.13.0-windows-x64-setup.exe -PortableZip .\releases\zhihang-0.13.0-windows-x64.zip
 ```
 
 测试自动创建新的独立目录，比较安装后的全部文件与原始 ZIP 的大小及 SHA-256，检查非空目录拒绝和保留、错误路径拒绝、解包不启动/不建桌面快捷方式、界面预览。测试还比较两个 EXE 的 Windows 图标与品牌 ICO 的像素，并在独立目录创建及核对快捷方式（不修改真实桌面）。然后以随机端口和 `职航.exe --no-open-browser` 启动。测试清除子进程中的模型配置环境变量，关闭岗位发现与 JobSpy，只读检查本机 `/api/status`、`/api/state` 与首页 HTTP 200，最后通过 `职航.exe --stop --no-open-browser` 只停止测试目录对应的服务。报告写入新测试目录的 `report.json`；测试不修改产品生产数据、不访问招聘网站或付费 API。
@@ -42,8 +42,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\windows-inst
 EXE 自测入口：
 
 ```powershell
-& .\zhihang-0.12.2-windows-x64-setup.exe --extract-only 'C:\new-empty-install-dir'
-& .\zhihang-0.12.2-windows-x64-setup.exe --render-preview 'C:\new-installer-preview.png'
+& .\zhihang-0.13.0-windows-x64-setup.exe --extract-only 'C:\new-empty-install-dir'
+& .\zhihang-0.13.0-windows-x64-setup.exe --render-preview 'C:\new-installer-preview.png'
 ```
 
 `--extract-only` 只安装文件，不弹窗、不启动、不创建快捷方式；成功返回 0，拒绝或校验失败返回非零。`--render-preview` 只生成一张新 PNG，不显示窗体或安装。交互界面、当前用户路径及用户可选后置动作已进行源码审查；隔离启动验证不代表已在另一台实体电脑验证。

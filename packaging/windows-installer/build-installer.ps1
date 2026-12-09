@@ -1,4 +1,4 @@
-﻿param(
+param(
   [Parameter(Mandatory=$true)][string]$PortableZip,
   [string]$OutputDirectory = ''
 )
@@ -40,7 +40,7 @@ try {
     $entryStream=$entry.Open(); try { $hash=Hash-Stream $entryStream } finally { $entryStream.Dispose() }
     [ordered]@{path=$relative;size=$entry.Length;sha256=$hash}
   })
-  $manifest=[ordered]@{schema=1;application='zhihang';version=$release.version;platform='win32-x64';root=$root;zipSha256=$payloadHash;expandedBytes=($files | Measure-Object Length -Sum).Sum;files=$manifestFiles}
+  $manifest=[ordered]@{schema=1;application='zhihang';version=$release.version;platform='win32-x64';root=$root;zipSha256=$payloadHash;expandedBytes=[long](($files | Measure-Object Length -Sum).Sum);files=$manifestFiles}
 } finally { $zip.Dispose() }
 $manifestPath=Join-Path $buildOut 'payload-manifest.json'
 $utf8=[Text.UTF8Encoding]::new($false)

@@ -1,3 +1,4 @@
+import { capturePlatformName } from '../shared/browser-capture.ts';
 import { jobText } from '../shared/job-source.ts';
 import { createHash } from 'node:crypto';
 import type { BrowserCaptureRecord, CaptureBatch, CaptureEditableFields, CaptureFields, CaptureImportResult, CaptureJob, CapturePlatform } from '../shared/browser-capture.ts';
@@ -9,6 +10,7 @@ export function isTrustedCaptureLogo(platform: CapturePlatform, value: string): 
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+    if (platform === 'xiaohongshu') return false; // The detail adapter does not collect logos.
     const domains = platform === 'boss' ? ['zhipin.com', 'bosszhipin.com'] : ['58.com', '58cdn.com.cn'];
     return domains.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
   } catch { return false; }
@@ -21,6 +23,11 @@ export function normalizeCaptureUrl(platform: CapturePlatform, value: string): {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error('岗位原始链接格式无效。'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) throw new Error('岗位链接必须使用招聘网站的 HTTPS 地址。');
+  if (platform === 'xiaohongshu') {
+    const m = /^\/campus\/(?:intern\/)?position\/(\d{1,20})\/?$/u.exec(url.pathname);
+    if (url.hostname !== 'job.xiaohongshu.com' || !m) throw new Error('小红书仅接收校园招聘官网的岗位详情，不接收申请、个人资料或列表链接。');
+    return {url: url.origin + url.pathname.replace(/\/$/u,''), sourceJobId:m[1]};
+  }
   if (platform === 'boss') {
     const match = /^\/job_detail\/([A-Za-z0-9_-]{6,150})\.html$/.exec(url.pathname);
     if (url.hostname !== 'www.zhipin.com' || !match) throw new Error('BOSS 仅接收 www.zhipin.com 的单个岗位详情链接。');
@@ -119,7 +126,7 @@ export function captureCandidate(record: BrowserCaptureRecord): CompanyCandidate
   const jdAt = (jdUserEdited ? record.jdEditedAt : record.jdCapturedAt) || matchingOriginal?.capturedAt || record.firstCapturedAt;
   return { id: record.id, name: f.company, role: f.title, industry: f.industry || '', location: f.city, salary: f.salary, education: f.education, experience: f.experience, jobDescription: f.jd, jdComplete: f.jdComplete, jdUserEdited,
     rationale: f.jdComplete ? '由你从浏览器当前页面导入，请以原页面为准核对招聘情况。' : '详情待补充：当前只有已展示的岗位摘要，请打开详情后再次导入或手动补充完整 JD。',
-    requirements: [f.education, f.experience].filter(Boolean), careerUrl: record.sourceUrl, sourceLabel: `${record.platform === 'boss' ? 'BOSS直聘' : '58同城'} · 浏览器导入${f.jdComplete ? '' : ' · 详情待补充'}${jdUserEdited ? ' · JD经用户修订' : ''}`, checkedAt: f.jdComplete ? jdAt : record.lastCapturedAt,
+    requirements: [f.education, f.experience].filter(Boolean), careerUrl: record.sourceUrl, sourceLabel: `${capturePlatformName(record.platform)} · 浏览器导入${f.jdComplete ? '' : ' · 详情待补充'}${jdUserEdited ? ' · JD经用户修订' : ''}`, checkedAt: f.jdComplete ? jdAt : record.lastCapturedAt,
     hiringStatus: 'unverified', selected: record.selected, ...(record.decision ? { decision: record.decision } : {}), sourceJobId: record.sourceJobId, sourceKind: 'browser_capture', capturePlatform: record.platform, ...(f.logoUrl ? { logoUrl: f.logoUrl } : {}) };
 }
 export function captureJob(record: BrowserCaptureRecord): Job {

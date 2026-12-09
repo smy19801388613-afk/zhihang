@@ -46,13 +46,15 @@ export function previewDesignDemo(input: DesignInput): ResumeDesignSkill {
 }
 export function applyDesignSkill(document: ResumeDocument, skill?: ResumeDesignSkill): ResumeDocument {
   if (!skill) return structuredClone(document);
-  return { ...structuredClone(document), theme: skill.theme, accent: skill.accent, design: structuredClone(skill.design) };
+  return { ...structuredClone(document), theme: skill.theme, accent: skill.accent, design: structuredClone(skill.design), layoutVersion: 2 };
 }
 export function resumeContent(document: ResumeDocument): string {
   return JSON.stringify([document.headline, document.summary, document.sections]);
 }
 export function preserveEditedDesign(before: ResumeDocument, after: ResumeDocument, instruction: string): ResumeDocument {
   const output = structuredClone(after);
+  if (before.layoutVersion) output.layoutVersion = before.layoutVersion;
+  else delete output.layoutVersion;
   if (!/模板|版式|主题|经典|现代|classic|modern/iu.test(instruction)) output.theme = before.theme;
   if (!/配色|颜色|黑白|黑色|蓝|绿|紫|navy|forest|plum|ink/iu.test(instruction)) output.accent = before.accent;
   const supported: Array<[keyof ResumeDesignSpec, RegExp]> = [

@@ -1,9 +1,12 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { reviewGroups, reviewGroupKey } from '../shared/fact-review.ts';
 import type { ActionRequest, Application, CareerDirection, CompanyCandidate, Job, JobDiscoveryResult, ModelEngine, Profile, ResumeVersion, WorkspaceState } from '../shared/types.ts';
 import { Store, ConflictError, emptyProfile } from './store.ts';
 import { validateResumeDraft, validateGroundedDocument, previewFactResegmentation } from './model.ts';
 import type { CareerAttachments } from './career-attachments.ts';
-import { createCareerEngine, discoveryCity } from './career-engine.ts';
+import { noteStage } from './task-progress.ts';
+import { createCareerEngine } from './career-engine.ts';
+import { discoveryLocation } from './city-preference.ts';
 import { companyCoverageNotice } from './company-catalog.ts';
 import { parseResumeFile, inferProfileFromText } from './resume-import.ts';
 import { allocateResumeVersion, createEditedVersion, jobKey, sameTargetJob, markSuperseded, validateModelEdit } from './resume-edit.ts';
@@ -15,6 +18,7 @@ import { applyCaptureEdits, captureJob, capturePayloadHash, mergeBrowserCaptures
 import { candidateJob } from '../shared/job-source.ts';
 import { resumeDesignSkillSchema, type ResumeQualityReport } from '../shared/resume-design.ts';
 import { applyDesignSkill, previewDesignDemo, preserveEditedDesign, resumeContent } from './resume-design.ts';
+import { pendingExperienceNote } from './resume-experiences.ts';
 import { applicationTarget, resolveResumeTargets, MAX_SHARED_RESUME_JOBS, MAX_BATCH_APPLICATIONS, type ResumeScope } from '../shared/resume-scope.ts';
 
 export class WorkflowError extends Error {
@@ -28,7 +32,7 @@ export interface BrowserTools {
   resumeInUse?(resumeId: string): boolean;
   prepareResume?(resume: ResumeVersion): Promise<{ document: import('../shared/types.ts').ResumeDocument; quality: ResumeQualityReport }>;
 }
-export type JobDiscovery = (input: { profile: Profile; directions: CareerDirection[]; companies: CompanyCandidate[] }) => Promise<JobDiscoveryResult>;
+export type JobDiscovery = (input: { profile: Profile; directions: CareerDirection[]; companies: CompanyCandidate[]; excludedCities?: string[] }) => Promise<JobDiscoveryResult>;
 export function event(state: WorkspaceState, title: string, detail: string) {
   state.events.unshift({ id: randomUUID(), at: new Date().toISOString(), title, detail });
   state.events = state.events.slice(0, 100);
@@ -158,12 +162,16 @@ export class Workflow {
     if (!state.profile.name.trim()) throw new WorkflowError('请在个人资料中填写姓名。');
     if (!state.profile.facts.some(fact => fact.confirmed)) throw new WorkflowError('请先确认至少一条经历事实，再制作简历。');
     if (!scope && this.engine.mode === 'live' && state.analysis!.agentRun?.version !== 1) {
-      state.analysis = await this.engine.analyzeJob(state.profile, state.job);
+      noteStage('正在对照岗位要求与经历');
+        state.analysis = await this.engine.analyzeJob(state.profile, state.job);
     }
     const job = scope ? { company: '', title: scope.name, text: '', url: '' } : state.job;
     const analysis = scope ? { summary: scope.focus, matches: [], questions: [], directionAdvice: [] } : state.analysis!;
     const skill = state.resumeDesign?.skills.find(item => item.id === state.resumeDesign?.currentSkillId);
+    noteStage('正在选择相关经历并撰写正文');
     const draft = await this.engine.draftResume(state.profile, job, analysis, skill ? structuredClone(skill) : undefined, scope ? structuredClone(scope) : undefined);
+    const pendingNote = pendingExperienceNote(state.profile.facts);
+    if (pendingNote) draft.reviewNotes = [pendingNote, ...(draft.reviewNotes || [])];
     let document = draft.document ? resumeDocumentSchema.parse(draft.document) : undefined;
     if (document) validateGroundedDocument(state.profile, document);
     else validateResumeDraft(state.profile, draft.bullets);
@@ -206,6 +214,7 @@ export class Workflow {
   }
   private async fillApplication(state: WorkspaceState, app: Application, resume: ResumeVersion): Promise<WorkspaceState> {
     try {
+      noteStage('正在填写模拟表单并回读字段');
       const result = await this.browser.fill({ application: app, resume, token: this.store.token(app.id) });
       app.status = 'filled'; app.evidence = result.evidence; app.error = undefined;
       event(state, '模拟表单已填好', `${app.company} · ${app.jobTitle}，等待最终提交确认。`);
@@ -225,6 +234,7 @@ export class Workflow {
     state = this.store.save(state, state.revision);
     app = state.applications.find(application => application.id === app.id)!;
     try {
+      noteStage('正在向模拟站提交并核验回执');
       const result = await this.browser.submit({ application: app, resume, token: this.store.token(app.id) });
       const receipt = this.store.receipt(app.id);
       if (!receipt || receipt !== result.receipt) throw new WorkflowError('未获得可核验回执。');
@@ -267,6 +277,7 @@ export class Workflow {
       resume.quality = { status: 'not_checked', checkedAt: new Date().toISOString(), warnings: ['当前运行环境未执行 PDF 排版检查，请导出后检查页数与内容。'], adjustments: [] };
       return;
     }
+    noteStage('正在排版并检查 PDF');
     const prepared = await this.browser.prepareResume(structuredClone(resume));
     const document = resumeDocumentSchema.parse(prepared.document);
     if (resumeContent(document) !== resumeContent(original)) throw new WorkflowError('排版检查改变了简历正文，结果未保存；请重新生成。');
@@ -308,8 +319,10 @@ export class Workflow {
     let candidates = seeds;
     if (this.discover) {
       try {
-        const profile = { ...state.profile, city: discoveryCity(state.profile, exploration.messages) };
-        const result = await this.discover({ profile, directions, companies: seeds });
+        const { city, excludedCities } = discoveryLocation(state.profile, exploration.messages);
+        const profile = { ...state.profile, city };
+        noteStage('正在获取公开职位');
+        const result = await this.discover({ profile, directions, companies: seeds, excludedCities });
         const ids = new Set<string>();
         const found = result.candidates.filter(candidate => {
           if (ids.has(candidate.id) || candidate.id.length > 150 || !/^https:\/\//i.test(candidate.careerUrl)
@@ -494,19 +507,22 @@ export class Workflow {
         const exploration = state.exploration!;
         const profileWasStale = !!exploration.profileStale;
         const messages = [...exploration.messages, { role: 'user' as const, content: action.message, ...(supplied ? { attachments: supplied.meta } : {}) }].slice(-80);
+        const previousLocation = discoveryLocation(state.profile, exploration.messages).description;
+        noteStage('正在核对求职偏好和方向依据');
         const result = await this.career.chat(state.profile, messages.slice(-24), exploration.profileStale ? [] : exploration.directions, { attachments: supplied?.context, forceReady: exploration.conversationPhase === 'ready' });
         const priorSelected = exploration.directions.filter(direction => exploration.selectedDirectionIds.includes(direction.id));
-        exploration.messages = [...messages, { role: 'assistant', content: result.message, sources: result.sources, searchWarning: result.searchWarning }];
+        exploration.messages = [...messages, { role: 'assistant', content: result.message, cityPreference: result.cityPreference, sources: result.sources, searchWarning: result.searchWarning }];
+        const locationChanged = previousLocation !== discoveryLocation(state.profile, exploration.messages).description;
         exploration.conversationPhase = result.conversationPhase || (result.directions.length ? 'compare' : 'explore');
         exploration.decisionSummary = result.decisionSummary;
         exploration.directions = result.directions; exploration.profileStale = false;
         const retainedIds = priorSelected.map(previous => result.directions.find(direction => direction.industry === previous.industry && direction.role === previous.role)?.id).filter((id): id is string => !!id);
-        if (profileWasStale || retainedIds.length !== priorSelected.length) {
-          exploration.selectedDirectionIds = [];
+        const directionChanged = profileWasStale || retainedIds.length !== priorSelected.length;
+        exploration.selectedDirectionIds = directionChanged ? [] : retainedIds;
+        if (directionChanged || locationChanged) {
           exploration.companies = profileWasStale ? [] : exploration.companies.filter(company => company.selected || company.decision === 'like');
           exploration.swipeHistory = []; delete exploration.jobSearch;
         }
-        else exploration.selectedDirectionIds = retainedIds;
         exploration.stage = exploration.companies.length ? 'companies' : result.directions.length ? 'directions' : 'conversation';
         event(state, '方向探索已更新', '行业与岗位分别比较，候选方向等待用户选择。'); break;
       }
@@ -527,15 +543,26 @@ export class Workflow {
         const exploration = state.exploration!;
         if (exploration.profileStale || !exploration.selectedDirectionIds.length) throw new WorkflowError('请先对话并选择你想探索的行业与岗位方向。');
         const directions = exploration.directions.filter(d => exploration.selectedDirectionIds.includes(d.id));
-        const seeds = await this.career.recommendCompanies(state.profile, directions, exploration.messages);
+        let seeds: CompanyCandidate[], fallback = '';
+        try {
+          noteStage('正在选择招聘来源');
+          seeds = await this.career.recommendCompanies(state.profile, directions, exploration.messages);
+        } catch {
+          seeds = await createCareerEngine({}).recommendCompanies(state.profile, directions, exploration.messages);
+          fallback = '模型未能完成企业推荐，已改用本地企业目录继续查找岗位。';
+        }
         await this.discoverCandidates(state, seeds);
         exploration.conversationPhase = 'ready';
+        if (fallback) {
+          exploration.jobSearch ||= { fetchedAt: new Date().toISOString(), sources: [] };
+          exploration.jobSearch.sources.push({ id: 'company-recommendation', label: '模型推荐企业', status: 'error', count: 0, message: fallback });
+        }
         if (!seeds.length) {
           const notice = companyCoverageNotice(directions);
           exploration.jobSearch ||= { fetchedAt: new Date().toISOString(), sources: [] };
           exploration.jobSearch.sources.push({ id: 'company-directory', label: '公司探索目录', status: 'unsupported', count: 0, message: notice });
         }
-        event(state, '岗位卡片已生成', '左滑跳过、右滑喜欢。公开岗位与待核验探索方向分别标注，喜欢不会自动投递。'); break;
+        event(state, '岗位卡片已生成', fallback + '左滑跳过、右滑喜欢。公开岗位与待核验探索方向分别标注，喜欢不会自动投递。'); break;
       }
       case 'refresh_jobs': {
         const exploration = state.exploration!;
@@ -604,11 +631,25 @@ export class Workflow {
         if (!state.profile.facts.some(f => f.confirmed)) throw new WorkflowError('请先确认至少一条经历事实，再制作简历。');
         state.job = structuredClone((captured ? captureJob(captured) : undefined) || savedJob || officialJob || previous?.job || { company: company.name, title: company.role, industry: company.industry, roleFamily: company.role, url: company.careerUrl, sourceKind: 'exploration', candidateId: company.id,
           text: `行业：${company.industry}\n岗位探索方向：${company.role}\n以下是求职准备参考，不是该企业发布的真实招聘要求。\n${company.requirements.join('\n')}\n${company.rationale}\n具体职位、工作地点、资格要求及薪资需以招聘官网当前信息核实。` });
+        noteStage('正在对照岗位要求与经历');
         state.analysis = await this.engine.analyzeJob(state.profile, state.job);
         if (state.job.sourceKind === 'exploration') state.analysis.summary = `方向探索参考，尚未核验真实在招 JD。${state.analysis.summary}`;
         if (previous && jobContent(previous.job) === jobContent(state.job)) state.activeResumeId = previous.id;
         else await this.generateResume(state);
         event(state, '已切换目标公司', `${company.name} · ${company.role}。其他公司的简历仍保留。`); break;
+      }
+      case 'confirm_fact_group': {
+        const ids = new Set(action.factIds);
+        const facts = state.profile.facts.filter(f => ids.has(f.id));
+        if (!ids.size || ids.size !== action.factIds.length || facts.length !== ids.size || new Set(facts.map(reviewGroupKey)).size !== 1)
+          throw new WorkflowError('请重新打开同一组经历后确认。');
+        const eligible = new Set(reviewGroups(state.profile.facts, state.profile.experienceText, state.factOrganization)
+          .flatMap(group => group.rows.filter(row => row.bulkEligible).map(row => row.fact.id)));
+        if (facts.some(f => !eligible.has(f.id)))
+          throw new WorkflowError('这些条目需要单独核对，或本组已有更新。');
+        for (const fact of facts) fact.confirmed = true;
+        invalidateDraft(state);
+        event(state, '分组确认经历', `已确认本组 ${facts.length} 条有原文依据的经历。`); break;
       }
       case 'update_fact': {
         const fact = state.profile.facts.find(f => f.id === action.factId);
@@ -652,6 +693,7 @@ export class Workflow {
         requireCompleteCapture(state);
         if (!state.job.text.trim()) throw new WorkflowError('请先保存目标岗位和招聘要求。');
         if (!state.profile.facts.some(f => f.confirmed)) throw new WorkflowError('请先确认至少一条经历事实。');
+        noteStage('正在对照岗位要求与经历');
         state.analysis = await this.engine.analyzeJob(state.profile, state.job);
         event(state, '岗位分析已完成', '匹配依据与待核实条件已分别列出。'); break;
       }

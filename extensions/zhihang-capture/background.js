@@ -70,12 +70,12 @@ async function capture(tab) {
   const id = crypto.randomUUID();
   let snapshot = { id, tabId: tab.id, url: tab.url || '', jobs: [], reason: '', createdAt: new Date().toISOString(), extensionVersion: chrome.runtime.getManifest().version };
   try {
-    if (!tab.id || !/^https:\/\/(?:www\.)?zhipin\.com\//.test(tab.url || '')) {
-      throw new Error('当前岗位采集仅支持 BOSS直聘。请先打开 BOSS 岗位页面，再点击扩展；也可以手动粘贴 BOSS 岗位资料。');
+    if (!tab.id || !(/^(?:https:\/\/(?:www\.)?zhipin\.com\/|https:\/\/job\.xiaohongshu\.com\/campus\/(?:intern\/)?position\/\d{1,20}\/?(?:[?#]|$))/.test(tab.url || ''))) {
+      throw new Error('请先打开 BOSS直聘岗位页面或小红书校园招聘官网的岗位详情页，再点击扩展；也可以手动粘贴 BOSS 岗位资料。');
     }
     const injected = await chrome.scripting.executeScript({
       target: { tabId: tab.id, frameIds: [0] }, world: 'ISOLATED',
-      files: ['adapters/common.js', 'adapters/boss.js', 'adapters/capture.js'],
+      files: ['adapters/common.js', 'adapters/boss.js', 'adapters/red.js', 'adapters/capture.js'],
     });
     const extraction = injected.find(item => item.frameId === 0);
     if (!extraction?.documentId || !extraction.result) throw new Error('未取得当前岗位文档，请重新点击扩展。');
@@ -128,7 +128,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return { connected: false };
     }
     if (message?.type === 'import') {
-      if (!Array.isArray(message.body?.jobs) || message.body.jobs.some(job => job?.platform !== 'boss')) throw new Error('本版扩展只接受 BOSS直聘岗位，请重新采集；职航中已有的历史导入数据不受影响。');
+      if (!Array.isArray(message.body?.jobs) || message.body.jobs.some(job => !['boss','xiaohongshu'].includes(job?.platform))) throw new Error('本版扩展仅接受 BOSS直聘和小红书校园招聘岗位，请重新采集；职航中已有的历史导入数据不受影响。');
       return request('/extension/v1/import', 'POST', message.body);
     }
     throw new Error('不支持的扩展操作。');

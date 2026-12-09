@@ -2,7 +2,7 @@
   const url = location.href;
   const c = globalThis.__zhihangCapture;
   const platform = c.platformOf(url);
-  if (!platform) return { url, jobs: [], reason: '当前岗位采集仅支持 BOSS直聘。请打开 BOSS 岗位页面，或手动粘贴对应的岗位 JD。' };
+  if (!platform) return { url, jobs: [], reason: '当前仅支持 BOSS直聘和小红书校园招聘官网详情。请打开支持的岗位页面，或手动粘贴对应的岗位 JD。' };
   let result = c.adapters[platform]();
   if (result.stabilityCheck) {
     // A SPA can switch jobs without navigating the tab. Verify a second bounded
@@ -10,7 +10,7 @@
     await new Promise(resolve => setTimeout(resolve, 120));
     const fresh = c.adapters[platform]();
     if (JSON.stringify(result.jobs) !== JSON.stringify(fresh.jobs) || result.reason !== fresh.reason) {
-      return { url, platform, jobs: [], inlineDiagnostics: result.inlineDiagnostics ? { ...result.inlineDiagnostics, reason: 'changed_during_capture' } : undefined, reason: '采集期间左右分栏的岗位内容发生切换，已放弃此次结果。请等待详情稳定后重新点击扩展。' };
+      return { url, platform, jobs: [], inlineDiagnostics: result.inlineDiagnostics ? { ...result.inlineDiagnostics, reason: 'changed_during_capture' } : undefined, reason: '采集期间岗位内容发生切换，已放弃此次结果。请等待详情稳定后重新点击扩展。' };
     }
     result = fresh;
   }

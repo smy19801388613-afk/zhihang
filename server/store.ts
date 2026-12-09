@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Profile, WorkspaceState } from '../shared/types.ts';
 import { sameResumeCollection, sameTargetJob } from './resume-edit.ts';
+import { conversationCities, discoveryLocation } from './city-preference.ts';
 
 export const emptyProfile = (): Profile => ({ name: '', email: '', phone: '', school: '', education: '', major: '', graduation: '', city: '', availability: '', targetRole: '', experienceText: '', facts: [] });
 const resumeCounter = (state: WorkspaceState) => Math.max(0, ...[state.resumeVersionCounter, ...state.resumes.map(resume => resume.version)].filter((value): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0));
@@ -56,6 +57,12 @@ export class Store {
     state.browserCaptures ??= {};
     state.browserCaptureRequests ??= [];
     state.exploration ??= { messages: [], directions: [], selectedDirectionIds: [], companies: [], stage: 'conversation' };
+    const exploration = state.exploration, last = exploration.messages.at(-1);
+    if (last?.role === 'assistant' && !last.cityPreference) {
+      last.cityPreference = conversationCities(exploration.messages);
+      const { description } = discoveryLocation(state.profile, exploration.messages, last.cityPreference);
+      if (exploration.decisionSummary) exploration.decisionSummary = exploration.decisionSummary.replace(/。城市：[^。]*/u, () => '。城市：' + description);
+    }
     return state;
   }
   save(state: WorkspaceState, expected: number): WorkspaceState {

@@ -135,7 +135,7 @@ test('formatting fragments are folded separately while every original quote rema
   assert.match(notes, /分隔标点/u);
   assert.match(notes, /项目符号标题/u);
   assert.doesNotMatch(notes.split('>')[0], /open=/u);
-  assert.match(html, /查看需核对项 · 1/u);
+  assert.match(html, /查看整理说明 · 1/u);
   const generalNotes = html.slice(0, html.indexOf('data-testid="experience-unassigned"'));
   assert.match(generalNotes, /概括仍需核对/u);
   assert.doesNotMatch(generalNotes, /分隔内容|标题片段|联系信息/u);

@@ -15,6 +15,13 @@
         "预览和导入数据校验"
       ],
       "validationNote": "合成回归用于验证适配器行为，不能代替登录后真实网站验收。"
+    },
+    "xiaohongshu": {
+      "checkedDate": "2026-12-09",
+      "url": "https://job.xiaohongshu.com/campus/position/21989",
+      "adapterStatus": "experimental",
+      "method": "未登录的独立 Edge 会话，直接在可见官网详情运行扩展的相同读取脚本。",
+      "result": "识别岗位、城市、工作职责和任职资格。没有发送申请，也没有推断官网最终是否接收投递。"
     }
   },
   "syntheticTestsAreNotRealWebsiteValidation": true

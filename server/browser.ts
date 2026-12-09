@@ -30,7 +30,7 @@ const pdfCache = new Map<string, { html: string; pdf: Promise<Buffer> }>();
 let browserPromise: Promise<Browser> | undefined;
 class BrowserUnavailableError extends Error {}
 
-function executablePaths(): string[] {
+export function executablePaths(): string[] {
   const candidates = [
     chromium.executablePath(),
     path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),

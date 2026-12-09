@@ -106,7 +106,7 @@ function render() {
     complete.addEventListener('change', () => { changed(entry, 'jdComplete', complete.checked); badge.textContent = complete.checked ? '完整 JD · 请核对' : '详情待补充'; badge.className = `badge${complete.checked ? '' : ' incomplete'}`; });
     completeLabel.append(complete, node('span', '我已核对这是完整 JD（列表摘要请勿勾选）')); card.append(completeLabel);
     card.append(node('p', '修改的字段会作为人工修正保留。已在职航手动修订的字段会保留；需要再次更改请在职航“浏览器导入记录”中修改。缺失信息可留空。', 'help'));
-    const source = node('div', `BOSS直聘 · ${entry.original.pageKind === 'manual' ? '手动粘贴' : entry.original.pageKind === 'list' ? '结果列表' : '岗位详情'} · ${new Date(entry.original.capturedAt).toLocaleString('zh-CN')} `, 'source');
+    const source = node('div', `${entry.original.platform === 'xiaohongshu' ? '小红书校园招聘' : 'BOSS直聘'} · ${entry.original.pageKind === 'manual' ? '手动粘贴' : entry.original.pageKind === 'list' ? '结果列表' : '岗位详情'} · ${new Date(entry.original.capturedAt).toLocaleString('zh-CN')} `, 'source');
     try { const url = new URL(entry.original.sourceUrl); if (url.protocol === 'https:') { const link = node('a', '打开原始岗位 ↗'); link.href = url.href; link.target = '_blank'; link.rel = 'noreferrer noopener'; source.append(link); } } catch {}
     card.append(source); $('jobs').append(card);
   });
@@ -148,7 +148,7 @@ $('import').addEventListener('click', async () => {
     const entry = selected[i];
     if (!entry.value.title.trim() || !entry.value.company.trim()) { message(`第 ${i + 1} 个已选岗位缺少公司或岗位名称，请补充后导入。`, true); return; }
     if (entry.value.jdComplete && !entry.value.jd.trim()) { message(`第 ${i + 1} 个已选岗位没有 JD，不能标记为完整详情。`, true); return; }
-    try { const url = new URL(entry.original.sourceUrl); if (entry.original.platform !== 'boss' || url.protocol !== 'https:' || url.username || url.password || url.port || !['zhipin.com', 'www.zhipin.com'].includes(url.hostname) || !/^\/job_detail\/[a-zA-Z0-9_-]+\.html$/u.test(url.pathname)) throw new Error(); } catch { message(`第 ${i + 1} 个已选岗位需要有效的 BOSS直聘 HTTPS 原始详情链接。`, true); return; }
+    try { const url = new URL(entry.original.sourceUrl); if (url.protocol !== 'https:' || url.username || url.password || url.port || !(entry.original.platform === 'boss' && ['zhipin.com','www.zhipin.com'].includes(url.hostname) && /^\/job_detail\/[a-zA-Z0-9_-]+\.html$/u.test(url.pathname) || entry.original.platform === 'xiaohongshu' && entry.original.pageKind === 'detail' && url.hostname === 'job.xiaohongshu.com' && /^\/campus\/(?:intern\/)?position\/\d{1,20}\/?$/u.test(url.pathname))) throw new Error(); } catch { message(`第 ${i + 1} 个已选岗位需要对应来源平台的 HTTPS 原始岗位详情链接。`, true); return; }
   }
   const payload = JSON.stringify(jobs);
   if (payload !== lastPayload || !requestId) { requestId = crypto.randomUUID(); lastPayload = payload; }
@@ -169,7 +169,7 @@ async function initialize() {
     const snapshot = snapshots[snapshotId];
     if (snapshot) {
       const previous = drafts[snapshotId] || snapshot.jobs.map(job => ({ original: job, value: { ...job.fields }, edits: {}, selected: true }));
-      entries = previous.filter(entry => entry.original.platform === 'boss');
+      entries = previous.filter(entry => ['boss','xiaohongshu'].includes(entry.original.platform));
       if (entries.length !== previous.length) $('capture-info').append(node('p', '已跳过本版不再支持来源的旧预览；职航中已有的历史导入记录不受影响。', 'help'));
       $('capture-info').append(node('p', `此次预览是 ${new Date(snapshot.createdAt).toLocaleString('zh-CN')} 的独立快照。原标签页之后跳转或关闭不会更新这些内容；新页面需重新点击扩展。`, 'help'));
       const snapshotVersion = safeVersion(snapshot.extensionVersion);
@@ -179,7 +179,7 @@ async function initialize() {
       $('capture-diagnostics').hidden = !diagnosticReport;
       if (snapshot.reason) message(snapshot.reason, true);
     } else message('此次预览已过期或浏览器已重启。请在岗位页重新点击扩展，也可手动粘贴 JD。', true);
-  } else message('请切换到 BOSS直聘岗位页面，再点击工具栏中的职航扩展；也可在这里手动粘贴 BOSS 岗位 JD。');
+  } else message('请切换到 BOSS直聘岗位页面或小红书校园招聘官网岗位详情页，再点击工具栏中的职航扩展；也可在这里手动粘贴 BOSS 岗位 JD。');
   render(); await status();
 }
 void initialize();

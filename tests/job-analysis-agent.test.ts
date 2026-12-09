@@ -281,3 +281,42 @@ test('explicit attendance and graduation conflicts can be unmet with exact profi
   assert.deepEqual(result.matches.map(item => item.evidenceState), ['unmet', 'unmet']);
   assert.equal(mock.calls.length, 2);
 });
+
+test('bilingual JD metadata keeps original city list and omits inferred unlabelled fields', async()=>{
+  const input={...job('地点：北京市，其他\n职责：整理资料。'),industry:''};
+  const draft=understanding(input,[{quote:'整理资料',requirement:'整理资料',category:'responsibility'}]);
+  const meta={location:{value:'Beijing, remote',sources:[sourceQuote(input,'地点：北京市，其他')]},industry:{value:'互联网',sources:[sourceQuote(input,'整理资料')]}};
+  draft.metadata=meta;
+  const mock=provider(data=> data.phase==='understand'?draft:reviewed(data,{metadata:meta}));
+  const res=await runJobAnalysisAgent(profile,input,mock.request);
+  assert.equal(res.metadata?.location,'北京市，其他');assert.equal(res.metadata?.industry,undefined);
+  assert.ok(res.agentRun!.warnings.some(x=>x.includes('标签')));assert.equal(mock.calls.length,2);
+});
+
+
+test('campus year, literal tool names and zero-to-one experience keep their different numerical meanings', async () => {
+  const input = job('1.28届及以后毕业优先。\n2.熟练使用Cursor/v0等工具。\n3.有独立完成产品从0到1的探索。\n5.每周可实习4天以上，连续实习3个月及以上优先。');
+  const draft = understanding(input, [
+    {quote:'28届及以后毕业优先',requirement:'2028届及以后毕业优先',category:'preferred'},
+    {quote:'熟练使用Cursor/v0等工具',requirement:'熟练使用 v0 等工具',category:'capability'},
+    {quote:'有独立完成产品从0到1的探索',requirement:'独立完成产品从零到一的探索',category:'preferred'},
+    {quote:'每周可实习4天以上，连续实习3个月及以上优先',requirement:'每周四天以上，连续三个月及以上优先',category:'preferred'},
+  ]);
+  const mock = provider(data=>data.phase==='understand'?draft:reviewed(data));
+  const result=await runJobAnalysisAgent(profile,input,mock.request);
+  assert.equal(result.matches.length,4); assert.equal(mock.calls.length,2);
+});
+
+test('repair points to the specific field and cannot use a tool digit or a list number as evidence', async () => {
+  const input=job('5.使用Cursor、Claude Code、vO等工具。\n2.熟练使用Cursor/v0等工具。');
+  const unresolved=understanding(input,[{quote:'5.使用Cursor、Claude Code、vO等工具。',requirement:'使用 v0',category:'capability'}]);
+  const fixed=understanding(input,[{quote:'熟练使用Cursor/v0等工具',requirement:'使用 v0',category:'capability'}]);
+  const mock=provider(data=>data.phase==='understand'?(data.repair?fixed:unresolved):reviewed(data));
+  const result=await runJobAnalysisAgent(profile,input,mock.request);
+  assert.equal(result.agentRun?.passes,3);
+  assert.match(mock.calls[1].repair.message,/req_1\.requirement.*v0/u);
+  for(const [quote,requirement] of [['熟练使用Cursor/v0等工具','有0个月经验'],['5.使用Cursor、Claude Code、vO等工具。','实习5天']]) {
+    const rejected=understanding(input,[{quote,requirement,category:'required'}]);
+    await assert.rejects(runJobAnalysisAgent(profile,input,provider(()=>rejected).request),/unsupported_number/u);
+  }
+});

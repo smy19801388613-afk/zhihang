@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { chromium } from 'playwright';
-import { closeBrowser, prepareResume, renderResumePdf } from '../server/browser.ts';
+import { closeBrowser, executablePaths, prepareResume, renderResumePdf } from '../server/browser.ts';
 import { containsResumeText, inspectResumePdf, normalizeResumeText } from '../server/resume-quality.ts';
 import { renderResumeHtml } from '../shared/resume-template.ts';
 import { DEFAULT_RESUME_DESIGN, DESIGN_PRESETS } from '../shared/resume-design.ts';
+import { applyDesignSkill, previewDesignDemo, preserveEditedDesign } from '../server/resume-design.ts';
 import type { ResumeVersion } from '../shared/types.ts';
 
 mkdirSync(resolve('test-results'), { recursive: true });
@@ -43,6 +44,63 @@ test('legacy resumes retain their original layout, and design parameters cannot 
   assert.doesNotMatch(html, /<script|<img|@import|url\(/);
   assert.match(html, /&lt;script&gt;/);
   assert.throws(() => renderResumeHtml({ ...designed, document: { ...designed.document!, design: { ...DEFAULT_RESUME_DESIGN, bodyFontPt: '10; color:red' as never } } }));
+});
+
+test('bundled growth skill exports one A4 page with education last and no repeated education heading', async () => {
+  const instructions = readFileSync(new URL('../public/resume-designs/growth-operations.md', import.meta.url), 'utf8');
+  const skill = previewDesignDemo({name:'增长运营实习 · 经历优先',instructions,preset:'clean'});
+  assert.deepEqual(skill.design,{fontFamily:'sans',bodyFontPt:11,lineHeight:1.5,marginMm:16,sectionGapPx:12,itemGapPx:8,educationPosition:'last',pageGoal:1,headingStyle:'line'});
+  assert.equal(skill.accent,'navy');
+  const resume=fixture('bundled-growth');
+  resume.document!.sections.unshift({id:'edu',title:'教育背景',items:[{id:'uni',title:'示例大学',subtitle:'法学 本科',date:'',content:'课程包含统计学。',factIds:[]}]});
+  const prior=structuredClone(resume.document!);
+  const legacy=renderResumeHtml(resume);
+  assert.equal(legacy.match(/<h2>教育背景<\/h2>/g)?.length,2);
+  resume.document=applyDesignSkill(resume.document!,skill);
+  assert.deepEqual(resume.document.sections,prior.sections);
+  assert.equal(preserveEditedDesign(resume.document,prior,'调整措辞').layoutVersion,2);
+  const pages=await readPdf(await renderResumePdf(resume));
+  assert.equal(pages.length,1);
+  assert.equal(pages[0].match(/教育背景/g)?.length,1);
+  assert.equal(pages[0].match(/示例大学/g)?.length,1);
+  assert.ok(pages[0].includes('课程与项目实践') && pages[0].indexOf('教育背景') > pages[0].indexOf('课程与项目实践'));
+  for(const value of ['2027年6月','课程包含统计学','本科','法学'])assert.ok(pages[0].includes(value),value);
+});
+
+test('modern v2 sets type hierarchy, keeps labels on one baseline and dates aligned on A4', async () => {
+  const r=fixture('modern-v2-print');
+  assert.match(renderResumeHtml(r),/class="monogram"/);
+  r.document!.layoutVersion=2;
+  r.document!.design={...DEFAULT_RESUME_DESIGN,educationPosition:'last',marginMm:16,bodyFontPt:11,lineHeight:1.5,sectionGapPx:12,itemGapPx:8};
+  r.document!.sections[0].items.push({...r.document!.sections[0].items[0],id:'another',title:'合成岗位',subtitle:'虚构研究机构',date:'2025.09 – 2026.01'});
+  const html=renderResumeHtml(r);
+  assert.doesNotMatch(html,/monogram/);
+  assert.match(html,/data-layout-version="2"/);
+  const browser=await chromium.launch({headless:true,executablePath:executablePaths()[0]});
+  try{
+    const page=await browser.newPage({viewport:{width:794,height:1123}});
+    await page.setContent(html);
+    const layout=await page.evaluate(()=>{
+      return {title:document.querySelector('.entry-label .item-title')!.getBoundingClientRect().toJSON(),subtitle:document.querySelector('.entry-label .subtitle')!.getBoundingClientRect().toJSON(),dates:[...document.querySelectorAll('article .date')].map(e=>e.getBoundingClientRect().right),size:getComputedStyle(document.body).fontSize};
+    });
+    assert.ok(Math.abs(layout.title.y-layout.subtitle.y)<4);
+    assert.ok(layout.subtitle.x>layout.title.x+layout.title.width);
+    assert.ok(Math.abs(layout.dates[0]-layout.dates[1])<1);
+    assert.ok(Math.abs(parseFloat(layout.size)-11*96/72)<.1);
+    await page.screenshot({path:resolve(output,'modern-v2-screen.png'),fullPage:true});
+    const pdf=await renderResumePdf(r);
+    writeFileSync(resolve(output,'modern-v2.pdf'),pdf);
+    const pdfTask=getDocument({ data:new Uint8Array(pdf),useSystemFonts:true });
+    try{
+      const doc=await pdfTask.promise, first=await doc.getPage(1);
+      assert.equal(doc.numPages,1);
+      const {width,height}=first.getViewport({scale:1});assert.ok(Math.abs(width-595.28)<1 && Math.abs(height-841.89)<1);
+      const content=(await first.getTextContent()).items.map(i=>'str' in i?i.str:'').join('').replace(/\s+/gu,'');
+      assert.ok(content.includes('合成岗位')&&content.includes('虚构研究机构')&&content.includes('记录尚未解决的问题。'));
+    }finally{await pdfTask.destroy();}
+    await page.setViewportSize({width:390,height:780});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }finally{await browser.close();}
 });
 
 test('text completeness counts repeated text and ignores only whitespace/layout controls', () => {

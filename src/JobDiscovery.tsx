@@ -20,6 +20,12 @@ function CompanyLogo({ company }: { company: CompanyCandidate }) {
 
 export default function JobDiscovery({ state, busy, blocked, act, onEditCapture }: Props) {
   const companies = state.exploration?.companies || [];
+  const leads = companies.filter(company => candidateSourceKind(company) === 'exploration').length;
+  const historical = companies.filter(isHistorical).length;
+  const failedSources = state.exploration?.jobSearch?.sources.filter(source =>
+    source.status === 'error' && !['agent-ranking', 'company-recommendation'].includes(source.id)).map(source => source.label);
+  const companyFallback = state.exploration?.jobSearch?.sources.find(source => source.id === 'company-recommendation' && source.status === 'error');
+  const ranking = state.exploration?.jobSearch?.sources.find(source => source.id === 'agent-ranking');
   const liked = companies.filter(company => decisionOf(company) === 'like');
   const [sourceFilter, setSourceFilter] = useState('all');
   const visibleCompanies = companies.filter(company => sourceFilter === 'all' || candidateSourceKind(company) === sourceFilter);
@@ -78,10 +84,14 @@ export default function JobDiscovery({ state, busy, blocked, act, onEditCapture 
   }
 
   return <section className="job-discovery" aria-labelledby="discovery-title" data-testid="job-discovery">
-    <div className="discovery-heading"><div><h2 id="discovery-title">发现岗位</h2><p>右滑喜欢，左滑略过。</p></div><button className="button secondary" disabled={disabled || !state.exploration?.selectedDirectionIds.length} onClick={() => void act({ type: 'refresh_jobs' }, '已刷新公开岗位，保留了你的选择。')} data-testid="refresh-jobs"><RefreshCw size={14} className={busy === 'refresh_jobs' ? 'spin' : ''} />刷新岗位</button></div>
+    <div className="discovery-heading"><div><h2 id="discovery-title">发现岗位</h2><p>{companies.length - leads - historical} 个具体岗位 · {leads} 条公司线索{historical > 0 && ` · ${historical} 个历史岗位待核验`}。右滑喜欢，左滑略过。</p></div><button className="button secondary" disabled={disabled || !state.exploration?.selectedDirectionIds.length} onClick={() => void act({ type: 'refresh_jobs' }, '已刷新公开岗位，保留了你的选择。')} data-testid="refresh-jobs"><RefreshCw size={14} className={busy === 'refresh_jobs' ? 'spin' : ''} />刷新岗位</button></div>
+    {!!failedSources?.length && <p>{failedSources.join('、')} 的结果可能不完整，可在下方查看来源状态。</p>}
+    {companyFallback && <p>{companyFallback.message}</p>}
+    {busy === 'refresh_jobs' ? <p role="status">正在重新检索并核对岗位条件，已做的选择会保留。</p>
+      : ranking && <p role="status">{ranking.message}</p>}
     <div className="source-switch" role="group" aria-label="按岗位来源筛选">{[['all', '全部'], ['official_job', '企业官网'], ['jobspy', 'JobSpy'], ['browser_capture', '浏览器扩展'], ['exploration', '公司探索']].map(([key, label]) => <button key={key} className="source-option" aria-pressed={sourceFilter === key} onClick={() => { setSourceFilter(key); setReviewIds([]); }}>{label}<span>{companies.filter(company => key === 'all' || candidateSourceKind(company) === key).length}</span></button>)}</div>
     <div className="discovery-layout"><div className="discovery-main">
-      <div className="discovery-progress"><span>{currentReview ? '正在回看' : '为你发现'}<strong>{companies.length}</strong>个机会</span><span data-testid="discovery-progress">已看 {viewed} / {visibleCompanies.length}<i />喜欢 {liked.length}</span></div>
+      <div className="discovery-progress"><span>{currentReview ? '正在回看' : '当前筛选'}<strong>{visibleCompanies.length}</strong>张卡片</span><span data-testid="discovery-progress">已看 {viewed} / {visibleCompanies.length}<i />喜欢 {liked.length}</span></div>
       <div className="discovery-progress-track"><span style={{ width: `${visibleCompanies.length ? viewed / visibleCompanies.length * 100 : 0}%` }} /></div>
       <div className="discovery-deck" ref={deckRef} tabIndex={-1}>
         {current ? <article key={current.id} className={`opportunity-card ${drag ? 'dragging' : ''}`} data-testid="job-swipe-card" data-candidate-id={current.id} tabIndex={0} aria-label={`${current.name} · ${current.role}，左右方向键选择`} aria-describedby="swipe-hint" style={{ transform: `translateX(${drag}px) rotate(${drag / 22}deg)` }} onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={() => { gesture.current = null; setDrag(0); }} onKeyDown={event => {

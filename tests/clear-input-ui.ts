@@ -62,6 +62,8 @@ try {
     await input(label).fill(''); assert.equal(await button(`撤销清空${label}`).count(), 0, 'Deleting the edit cannot resurrect old undo');
   }
   console.log('Checking profile draft controls');
+  const showSavedForm = async () => { if (!await input('个人经历').isVisible()) await page.getByText('查看或修改个人档案', { exact: true }).click(); };
+  await showSavedForm();
   const saved = store.read();
   await button('清空本页个人资料输入').click();
   assert.equal(await input('姓名').inputValue(), ''); assert.equal(await input('个人经历').inputValue(), '');
@@ -71,7 +73,7 @@ try {
   await button('清空本页个人资料输入').click(); await input('姓名').fill('新草稿姓名');
   assert.equal(await button('撤销清空本页个人资料输入').count(), 0);
   await page.reload({ waitUntil: 'networkidle' });
-  await clearUndo('个人经历', saved.profile.experienceText); await input('个人经历').fill(saved.profile.experienceText);
+  await showSavedForm(); await clearUndo('个人经历', saved.profile.experienceText); await input('个人经历').fill(saved.profile.experienceText);
   console.log('Checking direction and JD controls');
   await go('方向与公司'); await clearUndo('方向探索消息', '希望找研究岗位');
   await page.locator('.manual-job-details>summary').click();
@@ -90,7 +92,7 @@ try {
   await go('岗位简历'); await clearUndo('简历修改要求', '请精简措辞但保留事实');
   await go('面试练习'); await clearUndo('面试回答', '我负责整理资料和协调信息。');
   assert.deepEqual(writes, []);
-  await go('我的经历'); await input('姓名').fill('尚未保存的姓名');
+  await go('我的经历'); await showSavedForm(); await input('姓名').fill('尚未保存的姓名');
   await button('清空个人经历').click(); assert.equal(await button('撤销清空个人经历').count(), 1);
   await button('删除当前个人档案').click();
   const dialog = page.getByRole('alertdialog', { name: '删除已保存的当前个人档案？' });

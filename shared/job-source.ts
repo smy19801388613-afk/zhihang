@@ -1,3 +1,4 @@
+import { capturePlatformName, type CapturePlatform } from './browser-capture.ts';
 import type { CompanyCandidate, Job } from './types.ts';
 
 export type JobSourceKind = 'user_jd' | 'exploration' | 'official_job' | 'jobspy' | 'browser_capture' | 'public_job';
@@ -16,8 +17,8 @@ export function candidateSourceKind(company: CompanyCandidate): JobSourceKind {
   if (company.id.startsWith('official_') || /官网/.test(company.sourceLabel) && company.hiringStatus === 'listed') return 'official_job';
   return 'public_job';
 }
-export function sourceName(kind?: JobSourceKind, platform?: 'boss' | '58') {
-  return kind === 'browser_capture' ? `浏览器扩展${platform ? ` · ${platform === 'boss' ? 'BOSS直聘' : '58同城'}` : ''}`
+export function sourceName(kind?: JobSourceKind, platform?: CapturePlatform) {
+  return kind === 'browser_capture' ? `浏览器扩展${platform ? ` · ${capturePlatformName(platform)}` : ''}`
     : kind === 'jobspy' ? 'JobSpy · 第三方招聘平台' : kind === 'official_job' ? '企业官网 · 具体职位'
       : kind === 'exploration' ? '公司探索 · 官网入口' : kind === 'user_jd' ? '手动添加 JD' : '公开岗位 · 来源待核对';
 }

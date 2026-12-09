@@ -8,7 +8,7 @@ export const EXTENSION_DOWNLOAD_URL = '/api/browser-extension/download';
 // screenshots, site diagnostics, credentials and newly added files stay outside.
 export const EXTENSION_PACKAGE_FILES = [
   'manifest.json', 'background.js', 'preview.html', 'preview.js', 'preview.css',
-  'adapters/common.js', 'adapters/boss.js', 'adapters/capture.js', 'README.md',
+  'adapters/common.js', 'adapters/boss.js', 'adapters/red.js', 'adapters/capture.js', 'README.md',
   'application.html', 'application.js', 'application.css', 'application-background.js', 'adapters/bytedance-application.js',
   'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png',
 ] as const;

@@ -15,9 +15,10 @@ const captureFieldsSchema = z.object({ ...captureFieldsShape, logoUrl: z.string(
 // Incoming imports only. Historical records retain their original platform in Store.
 export const captureBatchSchema = z.object({
   protocolVersion: z.literal(1), requestId: z.string().uuid(), jobs: z.array(z.object({
-    platform: z.literal('boss', { error: '当前仅支持 BOSS直聘岗位导入。' }), sourceUrl: z.string().max(2000), capturedAt: z.string().datetime({ offset: true }).refine(value => Date.parse(value) <= Date.now() + 5 * 60 * 1000, '采集时间不能在未来。'),
+    platform: z.enum(['boss','xiaohongshu'], { error: '当前仅支持 BOSS直聘和小红书校园招聘岗位导入。' }), sourceUrl: z.string().max(2000), capturedAt: z.string().datetime({ offset: true }).refine(value => Date.parse(value) <= Date.now() + 5 * 60 * 1000, '采集时间不能在未来。'),
     pageKind: z.enum(['detail', 'list', 'manual']), fields: captureFieldsSchema, edits: captureEditsSchema.optional()
   }).strict().superRefine((job, context) => {
+    if (job.platform === 'xiaohongshu' && job.pageKind !== 'detail') context.addIssue({ code:'custom',path:['pageKind'],message:'小红书仅支持官网岗位详情页。' });
     try { normalizeCaptureUrl(job.platform, job.sourceUrl); } catch (error) { context.addIssue({ code: 'custom', path: ['sourceUrl'], message: error instanceof Error ? error.message : '岗位链接无效。' }); }
     if (job.fields.logoUrl && !isTrustedCaptureLogo(job.platform, job.fields.logoUrl)) context.addIssue({ code: 'custom', path: ['fields', 'logoUrl'], message: 'Logo 仅接受来源平台公开图片域中的地址；不可靠的 Logo 请留空。' });
     const effective = { ...job.fields, ...job.edits };
@@ -25,6 +26,7 @@ export const captureBatchSchema = z.object({
   })).min(1).max(20)
 }).strict();
 export const resumeDocumentSchema = z.object({
+  layoutVersion: z.literal(2).optional(),
   headline: z.string().trim().max(200), summary: z.string().trim().max(2000),
   theme: z.enum(['modern', 'classic']), accent: z.enum(['forest', 'navy', 'plum', 'ink']), design: resumeDesignSpecSchema.optional(),
   sections: z.array(z.object({ id: z.string().min(1).max(100), title: z.string().trim().min(1).max(100), items: z.array(z.object({ id: z.string().min(1).max(100), title: z.string().max(200), subtitle: z.string().max(200), date: z.string().max(100), content: z.string().max(5000), factIds: z.array(z.string().min(1).max(100)).max(40) })).max(30) })).min(1).max(12)
@@ -64,6 +66,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('research_company'), companyId: z.string().min(1).max(150), refresh: z.boolean().optional(), sourceUrls: z.array(z.string().trim().url().max(2000).refine(value => value.startsWith('https://'), '研究来源请使用 HTTPS 链接。')).max(3).optional(), ...revision }),
   z.object({ type: z.literal('activate_company'), companyId: z.string().min(1).max(150), ...revision }),
   z.object({ type: z.literal('open_company'), companyId: z.string().min(1).max(150), ...revision }),
+  z.object({ type: z.literal('confirm_fact_group'), factIds: z.array(z.string().min(1).max(100)).min(1).max(120), ...revision }),
   z.object({ type: z.literal('update_fact'), factId: z.string().min(1).max(100), text: z.string().trim().min(1).max(3000), confirmed: z.boolean(), ...revision }),
   z.object({ type: z.literal('save_job'), job: jobSchema, ...revision }),
   z.object({ type: z.literal('save_browser_capture'), captureId: z.string().min(1).max(150), edits: captureEditsSchema, ...revision }),

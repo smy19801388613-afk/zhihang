@@ -52,6 +52,7 @@ try {
     assert.equal(result.status(), 200, await result.text()); await page!.waitForFunction(() => !document.querySelector('.busy-indicator'));
     return await read();
   }
+  await page.getByText('档案管理与重新分段', { exact: true }).click();
   let state = await click('重新检查分段', 'preview_fact_split');
   assert.equal(state.profile.facts[0].confirmed, true); assert.ok(state.factPreview!.facts.length >= 2);
   await page.getByTestId('fact-split-preview').screenshot({ path: resolve(dir, 'split-preview.png') });
@@ -66,7 +67,7 @@ try {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lMsAAAAASUVORK5CYII=', 'base64');
   await page.getByLabel('聊天附件', { exact: true }).setInputFiles([{ name: '参考岗位.txt', mimeType: 'text/plain', buffer: Buffer.from('这是参考岗位资料，不是已经确认的个人经历。') }, { name: '参考截图.png', mimeType: 'image/png', buffer: png }]);
   await page.locator('.career-attachment').filter({ hasText: '参考截图.png' }).waitFor();
-  await page.getByLabel('方向探索消息').fill('我的专业能干什么，请结合附件比较研究方向。');
+  await page.getByRole('textbox',{name:'方向探索消息',exact:true}).fill('我的专业能干什么，请结合附件比较研究方向。');
   state = await click('发送想法', 'career_chat');
   assert.equal(state.exploration!.messages[0].attachments!.length, 2);
   assert.deepEqual(state.profile, profileBefore);
@@ -74,7 +75,7 @@ try {
   state = await click('结束探索，进入下一步', 'finish_career_chat');
   assert.equal(state.exploration!.conversationPhase, 'ready');
   await page.getByRole('checkbox', { name: /选择方向：海洋科考服务/ }).check();
-  await page.getByLabel('方向探索消息').fill('换个方向，请分析考古科研服务的文献研究助理。');
+  await page.getByRole('textbox',{name:'方向探索消息',exact:true}).fill('换个方向，请分析考古科研服务的文献研究助理。');
   state = await click('发送想法', 'career_chat');
   assert.equal(await page.getByRole('checkbox', { name: /选择方向：海洋科考服务/ }).count(), 0);
   assert.equal(await page.getByRole('checkbox', { name: /选择方向：考古科研服务/ }).isChecked(), false);

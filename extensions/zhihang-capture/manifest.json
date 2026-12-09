@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "职航 · 岗位导入",
-  "version": "0.2.4",
-  "description": "点击采集 BOSS直聘岗位并导入本机职航；独立授权后协助填写字节校园网申。",
+  "version": "0.2.5",
+  "description": "点击采集 BOSS直聘岗位或小红书校园官网岗位并导入本机职航；独立授权后协助填写字节校园网申。",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { createModelEngine, validateGroundedDocument, validateResumeDraft } from '../server/model.ts';
 import { createJobAgentFixture, type JobReview } from '../server/job-analysis-agent.ts';
 import type { Job, Profile, ResumeDocument, ResumeVersion } from '../shared/types.ts';
+import { renderResumeHtml } from '../shared/resume-template.ts';
 
 const profile: Profile = {
   name: '测试同学', email: 'private@example.invalid', phone: '13800001234', school: '示例大学', education: '本科',
@@ -192,6 +193,53 @@ test('live resume rejects a new metric even when it cites a valid confirmed fact
   await assert.rejects(createModelEngine(liveEnv).draftResume(profile, job, analysis), /没有依据的数字/);
 });
 
+test('the agent removes repeated availability from the summary and the template retains exact profile dates', async t => {
+  const candidate = { ...profile, graduation: '2028.06', availability: '2027.01.01 起 · 可实习 6 个月 · 每周 5 天' };
+  const summary = '2027年1月可到岗，每周5天，可实习六个月，预计2028年6月毕业。' + groundedDocument.summary;
+  const replies = [
+    { document: { ...groundedDocument, summary }, rationale: '依据调研实践。' },
+    { summary: groundedDocument.summary },
+  ];
+  const provider = await mockProvider(t, () => replies.shift());
+  const analysis = await createModelEngine({}).analyzeJob(candidate, job);
+  const result = await createModelEngine(provider.env).draftResume(candidate, job, analysis);
+  assert.equal(provider.requests.length, 2);
+  const repair = JSON.parse(provider.requests[1].payload.messages[1].content).data;
+  assert.equal(repair.summary, summary);
+  assert.deepEqual(repair.facts.map((fact: { id: string }) => fact.id), ['confirmed']);
+  assert.ok(!JSON.stringify(repair).includes(candidate.phone));
+  assert.deepEqual(result.document, groundedDocument);
+  assert.ok(result.reviewNotes?.some(note => note.includes('重新校验个人简介')));
+  const html = renderResumeHtml({ ...result, profile: candidate, job, id: 'test', version: 1, createdAt: '', approved: false });
+  assert.ok(html.includes(candidate.availability) && html.includes(candidate.graduation));
+  assert.ok(!html.includes('2027年1月'));
+});
+
+test('a schedule cannot authorize matching achievement numbers and a failed summary repair stops after one attempt', async t => {
+  const candidate = { ...profile, availability: '每周 5 天' };
+  const summary = '参与了5场用户调研。';
+  const document = { ...groundedDocument, summary };
+  assert.throws(() => validateGroundedDocument(candidate, document), /没有依据的数字/);
+  assert.throws(() => validateGroundedDocument(candidate, { ...groundedDocument, headline: summary }), /没有依据的数字/);
+  const replies = [{ document, rationale: '调研实践。' }, { summary }];
+  const provider = await mockProvider(t, () => replies.shift());
+  const analysis = await createModelEngine({}).analyzeJob(candidate, job);
+  await assert.rejects(createModelEngine(provider.env).draftResume(candidate, job, analysis), /没有依据的数字/);
+  assert.equal(provider.requests.length, 2);
+});
+
+test('summary repair cannot replace a rejected number with an explicitly denied leadership role', async t => {
+  const candidate = { ...profile, facts: [{ ...profile.facts[0], text: '参与用户调研，未担任负责人。' }] };
+  const replies = [
+    { document: { ...groundedDocument, summary: '参与5次调研。' }, rationale: '调研实践。' },
+    { summary: '担任项目负责人。' },
+  ];
+  const provider = await mockProvider(t, () => replies.shift());
+  const analysis = await createModelEngine({}).analyzeJob(candidate, job);
+  await assert.rejects(createModelEngine(provider.env).draftResume(candidate, job, analysis), /升级为负责人/);
+  assert.equal(provider.requests.length, 2);
+});
+
 test('live HTTP generation organizes and polishes confirmed facts without changing the profile', async t => {
   const original = structuredClone(profile);
   const provider = await mockProvider(t, () => ({ document: groundedDocument, rationale: '突出岗位相关的调研与反馈整理经历。', reviewNotes: ['请核对精简后的个人行动描述。'] }));
@@ -272,6 +320,9 @@ test('downstream request redacts contacts embedded in facts and interview answer
   const resume: ResumeVersion = { id: 'contact', version: 1, createdAt: '', profile: withContact, job, approved: true, rationale: '', bullets: [{ text: withContact.facts[0].text, factIds: ['confirmed'] }] };
   await engine.interview(resume, [{ role: 'user', content: `联系我：${profile.phone}，邮箱 ${profile.email}` }]);
   assert.equal(provider.requests.length, 2);
+  const interviewInput = JSON.stringify(provider.requests[1].payload);
+  assert.ok(interviewInput.includes(profile.availability));
+  assert.ok(interviewInput.includes(profile.graduation));
   for (const request of provider.requests) {
     const sent = JSON.stringify(request.payload);
     assert.ok(!sent.includes(profile.phone)); assert.ok(!sent.includes(profile.email));
@@ -316,4 +367,21 @@ test('live interview receives only the submitted bullets, not other confirmed pr
   assert.ok(requestBody.includes(profile.facts[0].text));
   assert.ok(!requestBody.includes(unusedFact.text));
   assert.ok(!requestBody.includes(profile.email));
+});
+
+test('initial resume authoring normalizes display-only fields and array bullets while retaining exact fact grounding', async t => {
+  const input = structuredClone(groundedDocument);
+  const item=input.sections[0].items[0];
+  const raw = {...input,theme:null,sections:[{...input.sections[0],id:'same',items:[{...item,id:'same',content:[item.content],subtitle:null,date:null}]}]};
+  const provider=await mockProvider(t,()=>({document:raw,rationale:'依照岗位整理'}));
+  const analysis=await createModelEngine({}).analyzeJob(profile,job);
+  const result=await createModelEngine(provider.env).draftResume(profile,job,analysis);
+  const saved=result.document!.sections[0].items[0];
+  assert.equal(saved.content,item.content);
+  assert.equal(saved.subtitle,'');
+  assert.deepEqual(saved.factIds,item.factIds);
+  assert.notEqual(saved.id,result.document!.sections[0].id);
+  assert.equal(provider.requests.length,1);
+  raw.sections[0].items[0].content=['参与用户调研，增长78%。'];
+  await assert.rejects(createModelEngine(provider.env).draftResume(profile,job,analysis),/没有依据的数字/u);
 });

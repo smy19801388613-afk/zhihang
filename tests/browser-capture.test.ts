@@ -30,6 +30,17 @@ test('capture URL normalization retains historical platform URLs and rejects for
   for (const url of ['https://www.zhipin.com.evil.test/job_detail/testJob001.html', 'http://www.zhipin.com/job_detail/testJob001.html', 'https://evil@www.zhipin.com/job_detail/testJob001.html', 'https://www.zhipin.com/web/geek/job', 'https://www.zhipin.com/job_detail/testJob001.html/extra']) assert.throws(() => normalizeCaptureUrl('boss', url));
   for (const url of ['https://sh.58.com/zufang/12345678901234x.shtml', 'https://evil.58.com.evil.test/tech/12345678901234x.shtml', 'https://sh.58.com/job.shtml', 'https://58.com/tech/12345678901234x.shtml']) assert.throws(() => normalizeCaptureUrl('58', url));
 });
+test('official Xiaohongshu details retain source labels and reject application, foreign and manual sources',async()=>{
+  const url='https://job.xiaohongshu.com/campus/position/21989';
+  const raw=capture({platform:'xiaohongshu',sourceUrl:url+'?ref=ignored'});
+  assert.deepEqual(normalizeCaptureUrl('xiaohongshu',raw.sourceUrl),{url,sourceJobId:'21989'});
+  for(const sourceUrl of [url+'/apply',url.replace('https:','http:'),url.replace('com/','com.example.org/'),url.replace('job.','name@job.'),url.replace('com/','com:9000/')]) assert.equal(captureBatchSchema.safeParse(batch({...raw,sourceUrl})).success,false);
+  assert.equal(captureBatchSchema.safeParse(batch({...raw,pageKind:'manual'})).success,false);
+  const s=setup();try{const result=await s.workflow.importBrowserCaptures(batch(raw));assert.equal(result.imported,1);
+    const card=s.store.read().exploration!.companies[0];assert.equal(card.careerUrl,url);assert.equal(card.capturePlatform,'xiaohongshu');assert.match(card.sourceLabel,/小红书/);
+    assert.equal((await s.workflow.importBrowserCaptures(batch({...raw,sourceUrl:url}))).duplicates,1);
+  }finally{s.store.close();}
+});
 test('capture schema rejects unexpected fields, invalid bounds and insufficient full descriptions', () => {
   assert.ok(captureBatchSchema.safeParse(batch(capture())).success);
   const partial = capture({ pageKind: 'list', fields: { ...capture().fields, jd: '', jdComplete: false } });

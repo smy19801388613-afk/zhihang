@@ -1,4 +1,5 @@
-export type CapturePlatform = 'boss' | '58';
+export type CapturePlatform = 'boss' | '58' | 'xiaohongshu';
+export const capturePlatformName = (p: CapturePlatform) => ({boss:'BOSS直聘','58':'58同城',xiaohongshu:'小红书校园招聘'})[p];
 export interface CaptureFields {
   company: string; title: string; city: string; salary: string; education: string; experience: string;
   jd: string; jdComplete: boolean; industry?: string; logoUrl?: string;

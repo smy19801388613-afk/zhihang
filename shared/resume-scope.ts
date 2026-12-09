@@ -1,3 +1,4 @@
+import { capturePlatformName } from './browser-capture.ts';
 import type { Application, Job, ResumeVersion, WorkspaceState } from './types.ts';
 import { candidateJob, jobText } from './job-source.ts';
 
@@ -41,7 +42,7 @@ export function reusableTargetOptions(state: WorkspaceState): ResumeTargetOption
     options.set(capture.id, { id: capture.id, selected: capture.selected, job: {
       candidateId: capture.id, company: capture.fields.company, title: capture.fields.title,
       text: jobText([capture.fields.industry ? `行业：${capture.fields.industry}` : '', capture.fields.city ? `地点：${capture.fields.city}` : '', capture.fields.salary ? `薪资：${capture.fields.salary}` : '', capture.fields.education ? `学历要求：${capture.fields.education}` : '', capture.fields.experience ? `经验要求：${capture.fields.experience}` : ''], capture.fields.jd), url: capture.sourceUrl, location: capture.fields.city,
-      sourceKind: 'browser_capture', sourceLabel: `浏览器扩展 · ${capture.platform === 'boss' ? 'BOSS直聘' : '58同城'}`,
+      sourceKind: 'browser_capture', sourceLabel: `浏览器扩展 · ${capturePlatformName(capture.platform)}`,
       jdComplete: capture.fields.jdComplete, industry: capture.fields.industry, roleFamily: capture.fields.title,
     } });
   }

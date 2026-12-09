@@ -140,14 +140,19 @@ export function createJsonRequester(env: NodeJS.ProcessEnv, systemPrompt: string
           // Issue codes describe constraints without echoing untrusted values, keys, or diagnostics.
           const codes = [...new Set(checked.error.issues.map(issue => issue.code))].slice(0, 6);
           schemaIssues = safeSchemaIssues(schema, checked.error.issues);
-          structureError = `JSON 字段缺失、类型或约束不符合目标结构（${codes.join('、')}）。请核对必填字段、层级、数组及字段类型。`;
+          structureError = `JSON 字段缺失、类型或约束不符合目标结构（${codes.join('、')}）。具体字段：${schemaIssues.map(issue => issue.path+' '+issue.code).join('；')}。请按这些路径与目标 Schema 修正。`;
         }
         if (options.formatRepair === false) {
           const error = new ModelProviderError('invalid_json', '模型返回的 JSON 结构不符合要求，交由本次整理的有限复核处理，当前结果未保存。');
           error.schemaIssues = schemaIssues;
           throw error;
         }
-        if (attempt === 1) throw new ModelProviderError('invalid_json', '模型返回的 JSON 结构不符合要求，已尝试一次格式修复仍未通过，当前结果未保存；请重试。');
+        if (attempt === 1) {
+          const detail = schemaIssues?.length ? schemaIssues.map(issue => issue.path+' '+issue.code).join('；') : '纯 JSON 语法错误';
+          const error = new ModelProviderError('invalid_json', `模型返回的 JSON 结构不符合要求，已尝试一次格式修复仍未通过，当前结果未保存。具体问题：${detail}。`);
+          error.schemaIssues = schemaIssues;
+          throw error;
+        }
         let targetSchema: string;
         try { targetSchema = JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any' })); }
         catch { throw new ModelProviderError('invalid_json', '模型返回的 JSON 结构不符合要求，无法生成格式修复约束，当前结果未保存。'); }

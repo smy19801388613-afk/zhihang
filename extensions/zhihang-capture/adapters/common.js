@@ -35,12 +35,13 @@
   const read = (root, selectors, max = 1000) => text(first(root, selectors), max);
   const platformOf = value => {
     try { const url = new URL(value); if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+      if (url.hostname === 'job.xiaohongshu.com' && /^\/campus\/(?:intern\/)?position\/\d{1,20}\/?$/u.test(url.pathname)) return 'xiaohongshu';
       if (url.hostname === 'www.zhipin.com' || url.hostname === 'zhipin.com') return 'boss';
     } catch {} return null;
   };
   const jobUrl = (value, platform) => {
     try { const url = new URL(value, location.href); if (platformOf(url.href) !== platform) return '';
-      const valid = platform === 'boss' && /^\/job_detail\/[a-zA-Z0-9_-]+\.html$/.test(url.pathname);
+      const valid = platform === 'xiaohongshu' || platform === 'boss' && /^\/job_detail\/[a-zA-Z0-9_-]+\.html$/.test(url.pathname);
       if (!valid) return ''; url.search = ''; url.hash = ''; return url.href;
     } catch { return ''; }
   };

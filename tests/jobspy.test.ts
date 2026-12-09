@@ -122,3 +122,43 @@ test('discovery passes only search criteria to JobSpy and includes independent f
   assert.deepEqual(received, input); assert.doesNotMatch(JSON.stringify(received), /PRIVATE|private@example/);
   assert.equal(result.candidates.length, 1); assert.equal(result.sources[0].id, 'jobspy_linkedin');
 });
+
+test('agent English terms and excluded cities reach JobSpy without sending the resume or duplicating intern', async () => {
+  const directions = [{ ...direction, role: '用户增长' }, { ...direction, id: 'd2', role: '内容运营' }];
+  const searchTerms = [
+    { directionId: 'd2', chinese: ['社媒'], english: ['Social Media Intern'] },
+    { directionId: 'd1', chinese: ['获客'], english: ['Acquisition Marketing'] },
+  ];
+  const actual: string[] = [];
+  const jobspy = createJobSpyDiscoverer({ run: async queries => {
+    actual.push(...queries.map(item => item.term + ' / ' + item.location));
+    return { results: queries.map(item => ({ id: item.id, rows: item.source === 'linkedin' ? [
+      { ...row, location: 'Beijing, China', title: 'Social Media Intern' },
+      { ...row, location: 'Beijing, China', title: 'Social Media Graduate', job_type: 'fulltime', job_url: row.job_url + '2' },
+      { ...row, title: 'Social Media Intern', job_url: row.job_url + '3' },
+    ] : [], checkedAt })) };
+  } });
+  const discover = createJobDiscoverer({ jobspy });
+  const result = await discover({ companies: [], directions, searchTerms, excludedCities: ['上海'],
+    profile: { city: '上海、北京', targetRole: '增长实习', experienceText: 'PRIVATE RESUME' } as Profile });
+  assert.deepEqual([...new Set(actual)], ['Acquisition Marketing intern / Beijing', 'Social Media Intern / Beijing']);
+  assert.deepEqual(result.candidates.map(item => item.role), ['Social Media Intern']);
+  assert.match(result.sources[0].message!, /Social Media Intern/);
+});
+
+test('negative-only location accepts another offered city and offline growth queries retain relevant English titles', () => {
+  const criteria = { city: '', excludedCities: ['上海'], directions: [{ ...direction, role: '互联网增长运营实习' }] };
+  assert.equal(buildJobSpyQueries(criteria)[0].term, 'user growth intern');
+  assert.equal(buildJobSpyQueries({ ...criteria, city: 'Shanghai' }).length, 0);
+  const growth = { ...row, title: 'User Growth Intern' };
+  assert.equal(normalizeJobSpyRow(growth, query, checkedAt, criteria), undefined);
+  assert.ok(normalizeJobSpyRow({ ...growth, location: 'Shanghai / Beijing, China' }, query, checkedAt, criteria));
+  assert.equal(normalizeJobSpyRow({ ...growth, location: 'Beijing', title: 'Warehouse Operations Intern' }, query, checkedAt, criteria), undefined);
+});
+
+test('agent terms cannot relax privacy detail requirements or source verification', () => {
+  const criteria = { ...input, directions: [{ ...direction, role: '隐私合规' }],
+    searchTerms: [{ directionId: direction.id, chinese: ['合规'], english: ['compliance'] }] };
+  assert.equal(normalizeJobSpyRow(row, query, checkedAt, criteria), undefined);
+  assert.equal(normalizeJobSpyRow({ ...row, title: '隐私合规实习', job_url: 'https://example.org/jobs/1' }, query, checkedAt, criteria), undefined);
+});

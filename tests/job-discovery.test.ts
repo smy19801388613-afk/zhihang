@@ -138,3 +138,101 @@ test('unrecognized cities and remote-only preferences never silently match all d
     const result = await discover({ ...input(), profile: { ...profile, city } }); assert.equal(result.candidates.length, 0);
   }
 });
+
+test('agent terms expand titles by selected direction, with bounded interleaved detail requests', async () => {
+  const keywords: string[] = [];
+  const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async (url, init) => {
+    if (String(url).includes('searchPosition')) {
+      const { keyword } = JSON.parse(String(init?.body));
+      keywords.push(keyword);
+      const positionList = keyword === '社媒' ? [post('99', '社媒策划实习生')] :
+        keyword === '拉新' ? Array.from({ length: 20 }, (_, index) => post(String(index), '拉新实习生')) : [];
+      return json({ status: 0, data: { positionList } });
+    }
+    const id = new URL(String(url)).searchParams.get('postId')!;
+    return json({ status: 0, data: { ...detail(id), title: id === '99' ? '社媒策划实习生' : '拉新实习生' } });
+  } });
+  const result = await discover({ ...input(), directions: [{ ...direction, role: '增长运营' }, { ...direction, id: 'd2', role: '内容营销' }],
+    searchTerms: [
+      { directionId: 'd2', chinese: ['社媒', '短视频'], english: ['social media'] },
+      { directionId: 'd1', chinese: ['拉新', '获客'], english: ['growth'] },
+      { directionId: 'unselected', chinese: ['财务'], english: ['accounting'] },
+    ] });
+  assert.deepEqual(keywords, ['拉新', '社媒', '运营', '获客', '短视频']);
+  assert.equal(result.candidates.length, 10);
+  assert.equal(result.candidates[1].sourceJobId, '99');
+  assert.match(result.candidates[1].rationale, /内容营销/);
+  assert.match(result.sources[0].message!, /社媒/);
+});
+
+test('local growth searches verify JD for generic operations and recheck internship and excluded cities on details', async () => {
+  const keywords: string[] = [];
+  const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async (url, init) => {
+    if (String(url).includes('searchPosition')) {
+      const { keyword } = JSON.parse(String(init?.body)); keywords.push(keyword);
+      const positionList = keyword === '内容分发' ? [post('1', '内容分发', '北京 / 上海')] : keyword === '运营' ?
+        ['2', '3', '4', '5'].map(id => post(id, '运营', '北京')) : [];
+      return json({ status: 0, data: { positionList } });
+    }
+    const id = new URL(String(url)).searchParams.get('postId')!;
+    return json({ status: 0, data: {
+      ...detail(id), title: id === '1' ? '内容分发' : '运营', desc: id === '2' ? '维护物流仓储设备' : '负责内容分发和用户留存',
+      workCityList: id === '1' ? ['上海市', '北京'] : id === '3' ? ['上海'] : ['北京'],
+      ...(id === '4' && { projectName: '校园招聘', recruitLabelName: '应届毕业生' }),
+    } });
+  } });
+  const result = await discover({ ...input(), profile: { ...profile, targetRole: '互联网实习', city: '不限' },
+    directions: [{ ...direction, role: '增长运营' }], excludedCities: ['上海'] });
+  assert.ok(keywords.includes('增长') && keywords.includes('内容分发'));
+  assert.deepEqual(result.candidates.map(row => row.sourceJobId).sort(), ['1', '5']);
+});
+
+test('NetEase excludes explicit graduate batches for internship directions and admits related agent titles only with complete JD', async () => {
+  const base = { name: '社媒策划', workType: '1', description: '策划社交媒体活动', requirement: '在校生', workPlaceNameList: ['北京', '上海'] };
+  const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async () =>
+    json({ code: 200, data: { list: [
+      { ...base, id: 1 }, { ...base, id: 2, name: '社媒策划（校园招聘）' },
+      { ...base, id: 3, requirement: '' }, { ...base, id: 4, workPlaceNameList: ['上海市'] },
+    ] } }) });
+  const result = await discover({ profile: { ...profile, city: '北京、上海' }, excludedCities: ['上海'],
+    companies: [{ ...company, companyId: 'netease', name: '网易' }], directions: [{ ...direction, role: '增长运营实习' }],
+    searchTerms: [{ directionId: direction.id, chinese: ['社媒'], english: ['social media'] }] });
+  assert.deepEqual(result.candidates.map(row => row.sourceJobId), ['1']);
+});
+
+test('Tencent reports a null list with zero count as an empty page and still verifies other keywords', async () => {
+  const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async (url, init) => {
+    if (!String(url).includes('searchPosition')) return json({ status: 0, data: detail('1') });
+    const keyword = JSON.parse(String(init?.body)).keyword;
+    return json({ status: 0, data: keyword === '合规' ? { positionList: null, count: 0 } : { positionList: [post('1')], count: 1 } });
+  } });
+  const result = await discover(input());
+  assert.deepEqual(result.candidates.map(candidate => candidate.sourceJobId), ['1']);
+  assert.equal(result.sources[0].status, 'ok');
+});
+
+test('Tencent isolates a malformed or failed keyword and preserves verified candidates before and after it', async () => {
+  for (const failure of [() => json({ status: 0, data: { positionList: null, count: 10 } }), () => new Response('', { status: 503 })]) {
+    const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async (url, init) => {
+      if (!String(url).includes('searchPosition')) {
+        const id = new URL(String(url)).searchParams.get('postId')!;
+        return json({ status: 0, data: { ...detail(id), title: '内容运营' } });
+      }
+      const keyword = JSON.parse(String(init?.body)).keyword;
+      if (keyword === '运营') return failure();
+      const id = keyword === '增长' ? '1' : '2';
+      return json({ status: 0, data: { positionList: [post(id, '内容运营')] } });
+    } });
+    const result = await discover({ ...input(), directions: [{ ...direction, role: '增长运营' }] });
+    assert.deepEqual(result.candidates.map(candidate => candidate.sourceJobId), ['1', '2']);
+    assert.equal(result.sources[0].status, 'error');
+    assert.match(result.sources[0].message!, /关键词「运营」查询失败/);
+  }
+});
+
+test('Tencent missing list is still a source error even with a zero count', async () => {
+  const discover = createJobDiscoverer({ jobspy: false, requestIntervalMs: 0, fetch: async () => json({ status: 0, data: { count: 0 } }) });
+  const result = await discover(input());
+  assert.equal(result.sources[0].status, 'error'); assert.equal(result.candidates.length, 0);
+  assert.match(result.sources[0].message!, /列表结构已变化/);
+});

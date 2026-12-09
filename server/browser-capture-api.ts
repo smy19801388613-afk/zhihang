@@ -63,7 +63,7 @@ export function extensionCaptureRouter(connections: BrowserConnections, workflow
     res.json(result);
   });
   router.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    if (error instanceof ZodError) return res.status(400).json({ error: error.issues.some(issue => issue.path[0] === 'jobs' && issue.path.at(-1) === 'platform') ? '当前仅支持 BOSS直聘岗位导入，请更新扩展后重试。' : '岗位字段、数量或格式不符合要求，请检查预览后重试。', fields: error.issues.slice(0, 6).map(issue => issue.path.join('.')) });
+    if (error instanceof ZodError) return res.status(400).json({ error: error.issues.some(issue => issue.path[0] === 'jobs' && issue.path.at(-1) === 'platform') ? '当前仅支持 BOSS直聘及小红书校园招聘岗位导入，请更新扩展后重试。' : '岗位字段、数量或格式不符合要求，请检查预览后重试。', fields: error.issues.slice(0, 6).map(issue => issue.path.join('.')) });
     if (error && typeof error === 'object' && 'type' in error && error.type === 'entity.too.large') return res.status(413).json({ error: '本次导入超过 512 KB，请减少岗位数量或 JD 长度。' });
     if (error instanceof SyntaxError) return res.status(400).json({ error: '无法读取采集数据，请重新预览。' });
     const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : 500;

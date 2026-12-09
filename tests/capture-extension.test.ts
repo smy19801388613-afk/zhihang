@@ -8,7 +8,7 @@ import { webcrypto } from 'node:crypto';
 import { captureBackgroundVmSource } from './helpers/capture-background-vm.ts';
 
 const folder = resolve('extensions/zhihang-capture');
-const scripts = ['common', 'boss', 'capture'].map(name => readFileSync(resolve(folder, 'adapters', `${name}.js`), 'utf8'));
+const scripts = ['common', 'boss', 'red', 'capture'].map(name => readFileSync(resolve(folder, 'adapters', `${name}.js`), 'utf8'));
 let browser: Browser;
 before(async () => { browser = await chromium.launch({ headless: true }); });
 after(async () => { await browser?.close(); });
@@ -37,6 +37,25 @@ test('MV3 manifest limits privileges and has no permanent recruitment-site acces
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.externally_connectable, undefined);
   assert.equal(manifest.web_accessible_resources, undefined);
+});
+const redDetail = '<div class="main-container"><div class="bg-white"><div><h1 class="text-title text-h2">内容运营实习生</h1><div class="text-description"><span>工作地点：北京市</span></div></div><div class="text-title">工作职责</div><div class="text-paragraph">跟踪内容趋势。<input value="PRIVATE"><span hidden>SECRET</span></div><div class="text-title">任职资格</div><div class="text-paragraph">在校生，至少实习四个月。</div></div><div>UNRELATED</div></div>';
+test('Xiaohongshu reads only the two visible job sections on a concrete first-party detail route', async () => {
+  for (const segment of ['position','intern/position']) {
+    const url='https://job.xiaohongshu.com/campus/'+segment+'/21989';
+    const result=await extract(url+'?tracking=ignored',redDetail);
+    assert.equal(result.jobs.length,1);
+    assert.equal(result.jobs[0].sourceUrl,url);
+    assert.equal(result.jobs[0].platform,'xiaohongshu');
+    assert.deepEqual([result.jobs[0].fields.company,result.jobs[0].fields.title,result.jobs[0].fields.city,result.jobs[0].fields.jdComplete],['小红书','内容运营实习生','北京市',true]);
+    assert.match(result.jobs[0].fields.jd,/跟踪内容趋势。.*在校生/su);
+    assert.doesNotMatch(JSON.stringify(result.jobs),/PRIVATE|SECRET|UNRELATED|tracking/);
+  }
+});
+test('Xiaohongshu refuses application pages, host lookalikes, ambiguous cards and loading placeholders', async () => {
+  const url='https://job.xiaohongshu.com/campus/position/21989';
+  for (const [address,markup] of [[url+'/apply',redDetail],[url.replace('com/','com.example.org/'),redDetail],[url,redDetail+redDetail],[url,redDetail.replace('在校生，至少实习四个月。','-')]]) {
+    assert.equal((await extract(address,markup)).jobs.length,0);
+  }
 });
 test('synthetic BOSS detail extracts only job fields, raw salary and full JD', async () => {
   const result = await extract('https://www.zhipin.com/job_detail/synthetic1.html', bossDetail);

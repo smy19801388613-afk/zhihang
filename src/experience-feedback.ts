@@ -20,7 +20,8 @@ export function experienceFailureMessage(message: string, operation: string): st
 
 /** Older saved runs can contain locator IDs even after the server is updated. */
 export function experienceReviewMessage(message: string): string {
-  const readable = message.replace(/原文\s+s_\d+/gu, '部分原文');
+  const readable = message.replace(/原文\s+s_\d+/gu, '部分原文').replace(/\bs_(\d+)/gu,'第 $1 段')
+    .replace(/knownProfileFields已含[a-zA-Z与、，]+(?:未追问)?/gu,'基本档案中已有相应信息');
   return internalReference.test(readable) || repairInstruction.test(readable)
     ? '部分内容的经历归属或原文对应关系仍需核对，请展开原文后检查。'
     : readable;

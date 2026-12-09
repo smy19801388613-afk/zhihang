@@ -240,3 +240,20 @@ test('probe sends no profile data and requires the exact success object', async 
   t.mock.method(globalThis, 'fetch', async () => answer('{"ok":false}'));
   await assert.rejects(probeModel(env), /JSON 结构/);
 });
+
+test('generic format repair names the invalid nested field on retry and failure without exposing values', async t => {
+  const prompts:string[]=[];
+  t.mock.method(globalThis,'fetch',async (_url:unknown,init?:RequestInit)=>{
+    prompts.push(JSON.parse(String(init?.body)).messages[0].content);
+    return answer(JSON.stringify({document:{...resumeOutput.document,sections:[{id:'d',title:'章节',items:[{...resumeOutput.document.sections[0].items[0],factIds:'private-contact@example.invalid'}]}]},rationale:'依据资料'}));
+  });
+  await assert.rejects(createJsonRequester(env,'system')!('draft',{},resumeSchema),error=>{
+    assert.ok(error instanceof ModelProviderError);
+    assert.match(error.message,/\.sections\[0\]\.items\[0\]\.factIds/u);
+    assert.doesNotMatch(error.message,/private-contact/u);
+    return true;
+  });
+  assert.equal(prompts.length,2);
+  assert.match(prompts[1],/\.sections\[0\]\.items\[0\]\.factIds/u);
+  assert.doesNotMatch(prompts[1],/private-contact/u);
+});

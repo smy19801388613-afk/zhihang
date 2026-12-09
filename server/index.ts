@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { SettingsManager } from './model-settings.ts';
 import { probeModel, supportsImageInput } from './model-provider.ts';
 import { CareerAttachments, ATTACHMENT_MAX_BYTES } from './career-attachments.ts';
 import { Workflow, WorkflowError } from './workflow.ts';
-import { createJobDiscoverer } from './job-discovery.ts';
+import { createAgentJobDiscoverer } from './job-discovery-agent.ts';
 import { createCompanyResearcher } from './company-research.ts';
 import { actionSchema, sandboxSubmitSchema } from './validation.ts';
 import { browserAvailable, fillSandbox, submitSandbox, renderResumePdf, prepareResume, closeBrowser, removeApplicationSession, removeResumeCache } from './browser.ts';
@@ -21,9 +21,13 @@ import { sandboxPage } from './sandbox.ts';
 import { BrowserConnections } from './browser-connections.ts';
 import { extensionCaptureRouter } from './browser-capture-api.ts';
 import { buildExtensionPackage, extensionPackageInfo } from './extension-package.ts';
+import { WebAssistant, webAssistantRouter } from './web-assistant.ts';
+import { redApplicationRouter } from './red-application-agent.ts';
+import { track, progress } from './task-progress.ts';
 import { RealApplications, extensionApplicationRouter } from './real-applications.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const { version } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string };
 const installationId = createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16);
 if (existsSync(resolve(root, '.env'))) process.loadEnvFile(resolve(root, '.env'));
 const port = Number(process.env.PORT || 4317);
@@ -45,7 +49,7 @@ const workflow = new Workflow(store, engine, {
   removeResume: removeResumeCache,
   resumeInUse: id => realApplications.hasResume(id),
   prepareResume,
-}, createCareerEngine(modelSettings.env()), process.env.JOB_DISCOVERY_ENABLED === 'false' ? undefined : createJobDiscoverer(),
+}, createCareerEngine(modelSettings.env()), process.env.JOB_DISCOVERY_ENABLED === 'false' ? undefined : createAgentJobDiscoverer(() => modelSettings.env()),
   (company, sources) => createCompanyResearcher(modelSettings.env())(company, sources), careerAttachments);
 let settingsBusy = false;
 function assertSettingsIdle() {
@@ -72,8 +76,18 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   next();
 });
+const workbenchOrigins = [baseUrl, `http://localhost:${port}`];
+const redApplications = redApplicationRouter({ env: () => modelSettings.env(), dataDir, origins: workbenchOrigins, readState:()=>store.read() });
+app.use('/api/red-application', (req, res, next) => {
+  if (req.method !== 'GET' && (!workbenchOrigins.includes(req.get('origin') || '') || !req.is('application/json'))) {
+    return res.status(403).json({ error: '请从本机职航工作台操作。' });
+  }
+  next();
+}, express.json({ limit: '12mb' }), redApplications);
 app.use(express.json({ limit: '5mb' }));
 
+const webAssistant = new WebAssistant(id => store.read().resumes.find(r => r.id === id), () => modelSettings.env());
+app.use('/api/web-assistant', webAssistantRouter(webAssistant,[baseUrl,`http://localhost:${port}`]));
 app.get('/api/real-applications', (_req, res) => res.json({ runs: realApplications.list() }));
 app.use('/api/real-applications', (req, _res, next) => {
   if (![baseUrl, `http://localhost:${port}`].includes(req.get('origin') || '') || !req.is('application/json') && req.method !== 'DELETE') throw new WorkflowError('请从职航页面管理真实网申授权。', 403);
@@ -92,7 +106,7 @@ function runRevision(body: unknown): number {
 app.post('/api/real-applications/:id/revoke', (req, res) => res.json(realApplications.revoke(req.params.id, runRevision(req.body))));
 app.delete('/api/real-applications/:id', (req, res) => { realApplications.remove(req.params.id, runRevision(req.body)); res.json({ removed: true }); });
 
-app.get('/api/status', (_req, res) => res.json({ application: 'zhihang', installationId, mode: engine.mode, model: engine.model, modelConfigured: engine.mode === 'live', browserAvailable: browserAvailable(), imageInput: supportsImageInput(modelSettings.env()), version: '0.12.2' }));
+app.get('/api/status', (_req, res) => res.json({ application: 'zhihang', installationId, mode: engine.mode, model: engine.model, modelConfigured: engine.mode === 'live', browserAvailable: browserAvailable(), imageInput: supportsImageInput(modelSettings.env()), version }));
 app.get('/api/browser-connections', async (_req, res) => {
   const extensionPath = resolve(root, 'extensions', 'zhihang-capture');
   res.json({ connections: browserConnections.list(), extensionPath, ...await extensionPackageInfo(extensionPath) });
@@ -163,16 +177,18 @@ app.post('/api/resume-import', resumeUpload.single('file'), async (req, res) => 
   const decoded = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
   const name = decoded.includes('\uFFFD') ? req.file.originalname : decoded;
   try {
-    res.json(await workflow.importResume({ name: name.slice(0, 200), mimeType: req.file.mimetype, buffer: req.file.buffer }, expectedRevision));
+    const file = req.file;
+    res.json(await track(req.get('x-work-id'), 'resume_import', '正在提取文件文字和档案字段', () => workflow.importResume({ name: name.slice(0, 200), mimeType: file.mimetype, buffer: file.buffer }, expectedRevision)));
   } catch (error) {
     if (error && typeof error === 'object' && 'status' in error) throw error;
     throw new WorkflowError(error instanceof Error ? error.message : '未能读取该简历，请换用文字版 PDF 或 DOCX。');
   }
 });
+app.get('/api/tasks/:id', (req,res) => res.json(progress(req.params.id) || null));
 app.post('/api/actions', async (req, res) => {
   assertSettingsIdle();
   const action = actionSchema.parse(req.body);
-  res.json(await workflow.act(action));
+  res.json(await track(req.get('x-work-id'), action.type, '正在准备任务', () => workflow.act(action)));
 });
 app.get('/api/resumes/:id/pdf', async (req, res) => {
   const resume = store.read().resumes.find(r => r.id === req.params.id);
@@ -247,7 +263,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
 });
 const server = app.listen(port, '127.0.0.1', () => console.log(`职航已启动：${baseUrl} | ${engine.mode === 'demo' ? '规则演示模式' : '真实模型模式'} | 仅本机访问`));
-async function shutdown() { await closeBrowser(); server.close(() => { realApplications.close(); browserConnections.close(); store.close(); process.exit(0); }); }
+async function shutdown() { await redApplications.shutdown(); await webAssistant.close(); await closeBrowser(); server.close(() => { realApplications.close(); browserConnections.close(); store.close(); process.exit(0); }); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 process.on('message', message => { if (message === 'shutdown') void shutdown(); });

@@ -36,6 +36,12 @@ try {
   const connections = page.getByTestId('browser-connections');
   assert.match(await connections.innerText(), /chrome:\/\/extensions[\s\S]*edge:\/\/extensions/);
   assert.doesNotMatch(await connections.innerText(), /58同城/);
+  await connections.getByRole('heading', { name: /安装「职航 · 岗位导入」/ }).waitFor();
+  assert.match(await connections.innerText(), /新标签页的「本机连接」[\s\S]*点击「配对」/);
+  const pairingHelp = connections.getByText('看到「外院职航」或配对提示 403？', { exact: true });
+  await pairingHelp.click();
+  assert.match(await connections.innerText(), /v0\.1\.3[\s\S]*授权地址并配对[\s\S]*职航 · 岗位导入[\s\S]*已连接/);
+  await pairingHelp.click();
   assert.match(await connections.getByLabel('扩展文件夹').inputValue(), /extensions[\\/]zhihang-capture/);
   await connections.getByRole('button', { name: '生成配对码', exact: true }).click();
   await connections.locator('.capture-pair-code strong').waitFor();

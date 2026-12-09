@@ -81,15 +81,25 @@ try {
   await page.waitForFunction(() => (document.querySelector('.opportunity-jd-scroll')?.scrollTop || 0) > 0);
   await page.mouse.down(); await page.mouse.move(jdBox.x + jdBox.width / 2 + 3, jdBox.y + 110, { steps: 8 }); await page.mouse.up();
   assert.equal(requests.length, beforeRead); assert.equal(await currentId(), candidates[0].id);
-  const message = page.getByLabel('方向探索消息');
+  const message = page.getByRole('textbox', { name: '方向探索消息', exact: true });
   await message.fill('输入框里的方向键只移动光标'); await message.press('ArrowRight'); await message.press('ArrowLeft');
   assert.equal(requests.length, beforeRead); await message.fill('');
   checks.push('vertical JD scrolling / dragging and input arrows do not swipe');
 
   await action('swipe_company', () => dragCard(145));
   assert.equal(state.exploration!.companies[0].decision, 'like'); assert.equal(await currentId(), candidates[1].id);
+  const stillOnDeck = async () => {
+    // A swipe may finish before a smooth document scroll moves the viewport.
+    await page!.waitForTimeout(650);
+    assert.ok(await card().evaluate(el => {
+      const box=el.getBoundingClientRect();
+      return Math.min(innerHeight,box.bottom)-Math.max(0,box.top) >= Math.min(120,box.height);
+    }), 'the next card should remain on screen after swiping');
+  };
+  await stillOnDeck();
   await action('swipe_company', () => dragCard(-145));
   assert.equal(state.exploration!.companies[1].decision, 'dislike');
+  await stillOnDeck();
   await action('undo_company_swipe', () => page!.getByTestId('undo-swipe').click());
   assert.equal(await currentId(), candidates[1].id); assert.equal(state.exploration!.companies[1].decision, undefined);
   await card().focus(); await action('swipe_company', () => card().press('ArrowRight'));

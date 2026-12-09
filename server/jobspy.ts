@@ -4,13 +4,16 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CareerDirection, CompanyCandidate, JobSourceResult } from '../shared/types.ts';
+import type { SearchTerm } from './job-discovery.ts';
 
 type Source = 'linkedin' | 'indeed';
 type Row = Record<string, unknown>;
 export interface JobSpyQuery { id: string; source: Source; term: string; location: string }
 export interface JobSpyQueryResult { id: string; rows: Row[]; checkedAt: string; error?: string }
 export interface JobSpyBridgeResult { results: JobSpyQueryResult[]; error?: string; failures?: Record<string, number> }
-export interface JobSpySearchInput { city: string; directions: CareerDirection[] }
+export interface JobSpySearchInput {
+  city: string; excludedCities?: string[]; directions: CareerDirection[]; searchTerms?: SearchTerm[]; internshipOnly?: boolean;
+}
 export interface JobSpyDiscovery { candidates: CompanyCandidate[]; sources: JobSourceResult[] }
 export type JobSpyDiscoverer = (input: JobSpySearchInput) => Promise<JobSpyDiscovery>;
 interface Options {
@@ -25,7 +28,7 @@ const CITIES: Array<[string, string]> = [
   ['苏州', 'Suzhou'], ['天津', 'Tianjin'], ['厦门', 'Xiamen'], ['青岛', 'Qingdao'], ['长沙', 'Changsha'],
   ['合肥', 'Hefei'], ['郑州', 'Zhengzhou'], ['济南', 'Jinan'], ['福州', 'Fuzhou'], ['宁波', 'Ningbo'],
   ['珠海', 'Zhuhai'], ['东莞', 'Dongguan'], ['佛山', 'Foshan'], ['大连', 'Dalian'], ['沈阳', 'Shenyang'],
-  ['香港', 'Hong Kong'], ['澳门', 'Macau'], ['台北', 'Taipei'],
+  ['香港', 'Hong Kong'], ['澳门', 'Macau'], ['台北', 'Taipei'], ['远程', 'Remote'],
 ];
 // The more specific rules precede broader families. A title match alone does
 // not turn a generic compliance vacancy into a privacy/product compliance job.
@@ -50,31 +53,78 @@ function plain(input: unknown): string {
   return value(input).replace(/<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/giu, '')
     .replace(/<br\s*\/?\s*>|<\/p>|<\/li>/giu, '\n').replace(/<[^>]*>/gu, '').replace(/&nbsp;/gu, ' ').replace(/&amp;/gu, '&').trim();
 }
+function hasCity(location: string, [zh, en]: [string, string]): boolean {
+  const escaped = en.replace(/[.*+?^$()|[\]\\{}]/gu, '\\$&');
+  return (/\p{Script=Han}/u.test(zh) && location.includes(zh)) || new RegExp('(?:^|[^a-z])' + escaped + '(?:$|[^a-z])', 'iu').test(location);
+}
 function cityTokens(city: string): Array<[string, string]> {
-  const known = CITIES.filter(([zh, en]) => city.includes(zh) || city.toLowerCase().includes(en.toLowerCase()));
-  if (known.length) return known.slice(0, 3);
-  if (!city.trim() || /不限|全国|待定|未定|都可以|不限制|灵活|无偏好|任意|无要求/u.test(city)) return [];
-  return city.split(/[、，,/]+/u).map(item => item.trim()).filter(Boolean).slice(0, 3).map(item => [item, item]);
+  const pairs = new Map<string, [string, string]>();
+  for (const part of city.split(/[、，,/]+/u)) {
+    const name = part.trim().replace(/市$/u, '');
+    const known = CITIES.filter(pair => hasCity(name, pair));
+    if (!known.length && name && !/不限|全国|待定|未定|都可以|不限制|灵活|无偏好|任意|无要求/u.test(name)) known.push([name, name]);
+    for (const pair of known) pairs.set(pair[0], pair);
+  }
+  return [...pairs.values()];
 }
-function fitsCity(location: string, city: string): boolean {
-  if (!location) return false;
-  const wanted = cityTokens(city);
-  if (!wanted.length) return /china|中国|北京|上海|广州|深圳|杭州|江苏|浙江|香港|taiwan|hong kong/iu.test(location);
-  // City names such as "Shanghai" in a foreign company address must not bypass
-  // a known contradictory country in the actual location field.
+export function matchesSearchLocation(location: string, input: JobSpySearchInput): boolean {
+  const wanted = cityTokens(input.city);
+  const excluded = (input.excludedCities ?? []).flatMap(cityTokens);
+  if (wanted.length) return wanted.some(pair => !excluded.some(([zh]) => zh === pair[0]) && hasCity(location, pair));
+  if (!excluded.length) return true;
+  if (!location || /未披露|待定|^china$|^中国$/iu.test(location)) return false;
+  if (!excluded.some(pair => hasCity(location, pair))) return true;
+  // A multi-city posting remains eligible if it offers another location.
+  return location.split(/[、/|;；]+/u).some(place =>
+    place.trim() && !/^(?:中国|China|待定|未披露)$/iu.test(place.trim()) && !excluded.some(pair => hasCity(place, pair))) ||
+    CITIES.some(pair => !excluded.some(([zh]) => zh === pair[0]) && hasCity(location, pair));
+}
+function fitsCity(location: string, input: JobSpySearchInput): boolean {
+  if (!location || !matchesSearchLocation(location, input)) return false;
   if (/united states|united kingdom|germany|india|canada|australia/iu.test(location)) return false;
-  return wanted.some(([zh, en]) => location.includes(zh) || new RegExp(`(?:^|[^a-z])${en.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:$|[^a-z])`, 'iu').test(location));
+  return !!cityTokens(input.city).length || /china|中国|江苏|浙江|taiwan/iu.test(location) || CITIES.some(pair => pair[0] !== '远程' && hasCity(location, pair));
 }
-export function matchesJobSpyRole(title: string, jd: string, direction: CareerDirection): boolean {
+
+export const INTERNSHIP = /实习|\bintern(?:ship)?s?\b/iu;
+export const GROWTH = /增长|用户运营|内容运营|活动运营|社区运营|内容分发|拉新|获客|growth|user acquisition/iu;
+export function growthTerms(role: string) {
+  if (/内容|分发|新媒体|content/iu.test(role)) return { chinese: ['内容', '新媒体'], english: 'content operations intern' };
+  if (/活动|社区|社群|community/iu.test(role)) return { chinese: [/活动/u.test(role) ? '活动运营' : '社区运营', '用户运营'], english: 'community operations intern' };
+  return { chinese: ['增长', '用户运营'], english: 'user growth intern' };
+}
+export function plannedTitle(title: string, plan?: SearchTerm): boolean {
+  if (!plan) return false;
+  const normalize = (s: string) => s.toLowerCase().replace(/实习生?|\bintern(?:ship)?s?\b|[\s-]/giu, '');
+  const target = normalize(title);
+  return [...plan.chinese, ...plan.english].some(term => {
+    const key = normalize(term);
+    return key.length >= 2 && !/^(?:运营|产品|operations?|product)$/iu.test(key) && target.includes(key);
+  });
+}
+// Generic operations openings need evidence in the JD. Tencent supplies it
+// only on the detail endpoint, so allow a provisional title match there.
+export function growthMatch(title: string, jd?: string): boolean {
+  if (/算法|工程师|开发|engineer/iu.test(title)) return false;
+  if (/增长|拉新|获客|(?:用户|活动|内容|社区|社群|产品|渠道|新媒体)运营|内容分发|growth|user acquisition|(?:user|content|community) operations?/iu.test(title)) return true;
+  return /运营|operations?/iu.test(title) && (jd === undefined || /拉新|获客|留存|用户增长|用户转化|内容分发|user acquisition|retention|user growth/iu.test(jd));
+}
+export function matchesJobSpyRole(title: string, jd: string, direction: CareerDirection, plan?: SearchTerm): boolean {
+  const expanded = plannedTitle(title, plan);
+  if (GROWTH.test(direction.role)) return expanded || growthMatch(title, jd);
   const rule = ROLES.find(item => item.trigger.test(direction.role));
-  if (rule) return rule.title.test(title) && (!('detail' in rule) || !rule.detail || rule.detail.test(`${title}\n${jd}`));
+  if (rule) return (expanded || rule.title.test(title)) && (!('detail' in rule) || !rule.detail || rule.detail.test(`${title}\n${jd}`));
   const terms = direction.role.replace(/实习生?|校招|应届|助理|支持|岗位|方向|intern(?:ship)?/giu, '').split(/[\s、/，,()（）—-]+/u).filter(term => term.length >= 2);
-  return terms.some(term => title.toLowerCase().includes(term.toLowerCase()));
+  return expanded || terms.some(term => title.toLowerCase().includes(term.toLowerCase()));
 }
 export function buildJobSpyQueries(input: JobSpySearchInput): JobSpyQuery[] {
-  const cities = cityTokens(input.city).map(([, en]) => /远程|remote/iu.test(en) ? 'China' : en);
-  if (!cities.length) cities.push('China');
-  const terms = [...new Set(input.directions.slice(0, 3).map(direction => {
+  const wanted = cityTokens(input.city);
+  const excluded = (input.excludedCities ?? []).flatMap(cityTokens);
+  const cities = wanted.filter(([zh]) => !excluded.some(pair => pair[0] === zh)).slice(0, 3).map(([, en]) => /远程|remote/iu.test(en) ? 'China' : en);
+  if (!wanted.length) cities.push('China');
+  const terms = [...new Set(input.directions.map(direction => {
+    const term = input.searchTerms?.find(plan => plan.directionId === direction.id)?.english[0]?.trim();
+    if (term) return INTERNSHIP.test(term) ? term : term + ' intern';
+    if (GROWTH.test(direction.role)) return growthTerms(direction.role).english;
     const rule = ROLES.find(item => item.trigger.test(direction.role));
     return rule?.term ?? `${direction.role.replace(/[\r\n]/gu, ' ').slice(0, 70)} intern`;
   }))];
@@ -111,7 +161,7 @@ function salaryLabel(row: Row): string {
 export function normalizeJobSpyRow(row: Row, query: JobSpyQuery, checkedAt: string, input: JobSpySearchInput): CompanyCandidate | undefined {
   const title = plain(row.title); const company = plain(row.company); const jd = plain(row.description);
   const location = plain(row.location); const url = safeSourceUrl(row.job_url, query.source);
-  if (!title || !company || jd.length < 40 || jd.length > 60000 || !url || !fitsCity(location, input.city)) return;
+  if (!title || !company || jd.length < 40 || jd.length > 60000 || !url || !fitsCity(location, input)) return;
   const titleStudent = /实习|校园|校招|应届|毕业生|\bintern(?:ship)?\b|\bgraduate\b/iu.test(title);
   const nativeStudent = /\binternship\b/iu.test(value(row.job_type));
   const jdStudent = /在校|实习生|应届毕业|应届生|校园招聘|currently enrolled|current student|university student|recent graduate/iu.test(jd);
@@ -120,8 +170,10 @@ export function normalizeJobSpyRow(row: Row, query: JobSpyQuery, checkedAt: stri
   if (!(titleStudent || nativeStudent && jdStudent)) return;
   if (/高级|资深|负责人|总监|\bsenior\b|\blead\b|\bdirector\b/iu.test(title)) return;
   if (/(?:至少|要求|需有|具有)\s*[2-9]\s*年(?:以上)?(?:相关)?(?:工作|从业)经验|[2-9]\+?\s*years.{0,25}(?:professional|work) experience/iu.test(jd)) return;
-  if (/远程|remote/iu.test(input.city) && !/远程|remote/iu.test(location)) return;
-  const direction = input.directions.find(item => matchesJobSpyRole(title, jd, item));
+  const internship = INTERNSHIP.test(title) || nativeStudent && !/校招|应届|毕业生|正式岗|全职|\bgraduate\b|full[- ]time/iu.test(title);
+  const direction = input.directions.find(item =>
+    (internship || !(input.internshipOnly || INTERNSHIP.test(item.role))) &&
+    matchesJobSpyRole(title, jd, item, input.searchTerms?.find(plan => plan.directionId === item.id)));
   if (!direction) return;
   const sourceJobId = value(row.id) || new URL(url).pathname.split('/').filter(Boolean).at(-1)!;
   const knownCompany = /腾讯|\btencent\b/iu.test(company) ? 'tencent' : /网易|\bnetease\b/iu.test(company) ? 'netease' : undefined;
@@ -132,7 +184,7 @@ export function normalizeJobSpyRow(row: Row, query: JobSpyQuery, checkedAt: stri
     rationale: `公开岗位与「${direction.role}」相关，已检查城市、学生身份线索及完整 JD；仍需核对毕业届别和到岗时间。`,
     requirements: [], careerUrl: url, sourceLabel: LABELS[query.source], checkedAt,
     hiringStatus: 'listed', sourceKind: 'jobspy', jdComplete: true, selected: false, location, salary: salaryLabel(row), jobDescription: jd,
-    jobType: /实习|intern/iu.test(`${title} ${value(row.job_type)}`) ? '实习' : '校园招聘', sourceJobId,
+    jobType: internship ? '实习' : '校园招聘', sourceJobId,
     ...(Number.isFinite(Date.parse(value(row.date_posted))) ? { publishedAt: new Date(value(row.date_posted)).toISOString() } : {}),
     // The scraped logo is optional and can carry an unsafe URL. Use the same
     // allowlisted company hosts for known logos; unknown companies use initials.
@@ -226,7 +278,7 @@ export function createJobSpyDiscoverer(options: Options = {}): JobSpyDiscoverer 
       }
       const unique = [...new Map(found.map(candidate => [candidate.careerUrl, candidate])).values()]; candidates.push(...unique);
       sources.push({ id: `jobspy_${source}`, label: LABELS[source], status: errors || raw.error ? 'error' : 'ok', count: unique.length,
-        message: `${raw.error ? `${raw.error} ` : ''}${errors ? '部分公开查询未完成或来源限制访问；' : ''}本次 ${sourceQueries.length} 个英文规范化查询，检查 ${scanned} 条记录，${unique.length} 条通过城市、学生类型及岗位方向筛选。仅查首批公开岗位，缓存最多 5 分钟；聚合薪资待核验。` });
+        message: `${raw.error ? `${raw.error} ` : ''}${errors ? '部分公开查询未完成或来源限制访问；' : ''}本次 ${sourceQueries.length} 个查询（${[...new Set(sourceQueries.map(query => query.term))].join('、')}），检查 ${scanned} 条记录，${unique.length} 条通过城市、学生类型及岗位方向筛选。仅查首批公开岗位，缓存最多 5 分钟；聚合薪资待核验。` });
     }
     return { candidates, sources };
   };
@@ -243,7 +295,7 @@ export function mergeJobCandidates(official: CompanyCandidate[], aggregated: Com
     const employer = candidate.companyId === 'tencent' || candidate.companyId === 'netease' ? candidate.companyId : normalize(candidate.name).replace(/有限责任公司|股份有限公司|有限公司|co\.?ltd\.?$/gu, '');
     // Location is reduced to the requested city when possible: "上海" and
     // "Pudong, Shanghai, China" represent the same vacancy location.
-    const cities = cityTokens(candidate.location ?? '').map(([zh]) => zh).sort().join('/') || normalize(candidate.location ?? '');
+    const cities = CITIES.filter(pair => hasCity(candidate.location ?? '', pair)).map(([zh]) => zh).sort().join('/') || normalize(candidate.location ?? '');
     return [url, `${employer}|${normalize(candidate.role)}|${cities}`];
   }
   function unique(list: CompanyCandidate[]): CompanyCandidate[] {

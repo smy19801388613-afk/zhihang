@@ -56,8 +56,8 @@ export function RealApplicationRecords({ busy = false }: { busy?: boolean }) {
     catch (reason) { setError(reason instanceof Error ? reason.message : '操作失败。'); } finally { setRunning(false); }
   }
   return <section className="real-application-records card">
-    <div className="real-record-heading"><h3><ShieldCheck size={20} /> 官网网申</h3><button className="button ghost" onClick={() => void load()} disabled={running}><RefreshCw size={16} />刷新记录</button></div>
-    {!runs.length && <p>审核简历后，在「选择投递岗位」中准备字节官网网申。</p>}
+    <div className="real-record-heading"><h3><ShieldCheck size={20} /> 浏览器扩展网申记录</h3><button className="button ghost" onClick={() => void load()} disabled={running}><RefreshCw size={16} />刷新记录</button></div>
+    {!runs.length && !error && <p>暂无通过浏览器扩展创建的网申记录。</p>}
     {error && <p role="alert">{error}</p>}
     {runs.map(run => <article key={run.id} className="real-run">
       <strong>{run.resume.label} · V{run.resume.version}</strong>
